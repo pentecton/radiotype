@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="56" viewBox="0 0 240 56" role="img" aria-label="Download for Mac: Apple Silicon, macOS 15 or newer">
+<title>Download for Mac: Apple Silicon, macOS 15 or newer</title>
+<rect width="240" height="56" rx="12" fill="#fff"/>
+<g fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+<path d="M30 15v17M23 25l7 7 7-7M20 35v5h20v-5"/>
+</g>
+<g fill="#000" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif">
+<text x="54" y="26" font-size="17" font-weight="600">Download for Mac</text>
+<text x="54" y="43" font-size="12" fill-opacity=".64">Apple Silicon · macOS 15+</text>
+</g>
+</svg>

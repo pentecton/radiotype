@@ -1,0 +1,155 @@
+import AppKit
+import AVFoundation
+
+/// `verifying` carries the fraction of the file read and hashed so far (0...1).
+/// `invalid`: the file failed the size or SHA-256 check, or could not be read; a new download replaces it.
+/// `loadFailed`: the file passed the check, but whisper.cpp could not load it (not enough memory, no Metal device);
+/// a new download would not help, so Try Again loads the same file again.
+enum ModelState: Equatable { case missing, verifying(Double), loading, ready, invalid, loadFailed }
+
+/// The state of the model after opening it failed with `error`.
+func modelState(after error: Error) -> ModelState {
+    switch error {
+    case WhisperError.missing: return .missing
+    case WhisperError.loadFailed: return .loadFailed
+    default: return .invalid   // a size or hash mismatch, or an unreadable file
+    }
+}
+
+/// The in-app model download. `received` is in bytes.
+enum DownloadState: Equatable { case idle, downloading(received: Int64), failed }
+
+/// One line describing the model, shared by the menu and the setup window.
+func modelStatusText(_ model: ModelState, _ download: DownloadState) -> String {
+    if case .downloading(let received) = download {
+        return "Downloading model… \(received / 1_000_000) of \(Settings.model.size / 1_000_000) MB"
+    }
+
+    switch model {
+    case .verifying(let done): return "Verifying model… \(Int((done * 100).rounded())) %"
+    case .loading: return "Loading model…"
+    case .ready: return "Model ready"
+    case .invalid: return download == .failed ? "Model download failed" : "Model file failed verification"
+    case .loadFailed: return "Model could not be loaded"
+    case .missing: return download == .failed ? "Model download failed" : "Model not installed"
+    }
+}
+
+/// The status line at the top of the menu: ready, the missing permission, or the state of the model.
+/// It says what is so ("Microphone is off"); the menu item under it is what the user can do about it.
+func menuTitle(_ block: BlockReason?, model: ModelState, download: DownloadState) -> String {
+    switch block {
+    case nil: return "Ready. Hold \(Settings.triggerKey.title) to dictate"
+    case .needsAccessibility: return "Accessibility is off"
+    case .needsMicrophone: return "Microphone is off"
+    default: return modelStatusText(model, download)
+    }
+}
+
+/// The SF Symbol in front of the status line, and its colour: a green tick when ready, a grey arrow or hourglass
+/// while the model downloads or loads, and an orange warning when something needs the user.
+func menuStatusSymbol(_ block: BlockReason?, download: DownloadState) -> (name: String, color: NSColor) {
+    if case .downloading = download { return ("arrow.down.circle", .secondaryLabelColor) }
+    switch block {
+    case nil: return ("checkmark.circle.fill", .systemGreen)
+    case .loadingModel: return ("hourglass", .secondaryLabelColor)
+    default: return ("exclamationmark.triangle.fill", .systemOrange)
+    }
+}
+
+/// Whether the menu offers "Finish Setup…" under its status line: something is missing that the setup window
+/// can fix. Not while the model only loads, which needs no one.
+func menuNeedsSetup(_ block: BlockReason?) -> Bool {
+    block != nil && block != .loadingModel
+}
+
+/// `armed`: the trigger key is down and the microphone is open, but the hold (150 ms; 300 ms right after a tap) is
+/// not confirmed yet, so nothing shows; a tap ends it and wipes what was heard.
+enum Phase { case idle, armed, recording, transcribing }
+
+/// The menu bar icon, the same in every state: a five-bar voice waveform, 18 × 18 pt, 2 pt bars 6/10/14/10/6 pt
+/// tall. A template image, so macOS tints it like the other menu bar icons. The notch island shows what is happening.
+func menuBarIcon() -> NSImage {
+    let image = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
+        NSColor.black.setFill()
+        for (x, height) in zip([2.0, 5, 8, 11, 14], [6.0, 10, 14, 10, 6]) {
+            NSBezierPath(roundedRect: CGRect(x: x, y: 9 - height / 2, width: 2, height: height),
+                         xRadius: 1, yRadius: 1).fill()
+        }
+        return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "RadioType"
+    return image
+}
+
+/// Why a key press could not start or finish a dictation, or why a dictation ended by itself. The island shows
+/// `label` for 1.5 s.
+enum BlockReason: Equatable {
+    case loadingModel, noModel, modelFailedCheck, modelLoadFailed, needsMicrophone, needsAccessibility
+    case secureInput, microphoneError, transcriptionFailed, typingFailed, noSpeech, timeLimit
+
+    var label: String {
+        switch self {
+        case .loadingModel: return "Loading model"
+        case .noModel: return "Model missing"
+        case .modelFailedCheck: return "Model failed check"
+        case .modelLoadFailed: return "Couldn’t load model"
+        case .needsMicrophone: return "Allow Microphone"
+        case .needsAccessibility: return "Allow Accessibility"
+        case .secureInput: return "Can’t type here"
+        case .microphoneError: return "Microphone error"
+        case .transcriptionFailed: return "Couldn’t transcribe"
+        case .typingFailed: return "Couldn’t type"
+        case .noSpeech: return "No speech"
+        case .timeLimit: return "Time limit reached"
+        }
+    }
+}
+
+/// What follows a part that the microphone cut off a long dictation (about every 5 minutes, at a quiet moment).
+enum PartAction: Equatable { case typeAndContinue, typeAndEnd(BlockReason), end(BlockReason) }
+
+/// `number` counts the parts of one dictation from 1. A part without speech ends the dictation untyped: most likely
+/// a microphone that someone forgot in hands-free mode. The 12th part, about 60 minutes in, is the last one.
+func action(afterPart number: Int, hasSpeech: Bool) -> PartAction {
+    guard hasSpeech else { return .end(.noSpeech) }
+    return number >= 12 ? .typeAndEnd(.timeLimit) : .typeAndContinue
+}
+
+/// What stops a dictation right now, if anything. The first unmet need wins: Accessibility, then Microphone,
+/// then the model, then a password field.
+func blockReason(accessibility: Bool, microphone: Bool, model: ModelState, secureInput: Bool) -> BlockReason? {
+    guard accessibility else { return .needsAccessibility }
+    guard microphone else { return .needsMicrophone }
+    switch model {
+    case .missing: return .noModel
+    case .invalid: return .modelFailedCheck
+    case .loadFailed: return .modelLoadFailed
+    case .verifying, .loading: return .loadingModel
+    case .ready: return secureInput ? .secureInput : nil
+    }
+}
+
+/// What the island shows when a dictation ends. `result` is nil when whisper.cpp failed, so nothing was typed.
+func indicatorState(after result: TypeResult?) -> Indicator.State {
+    switch result {
+    case nil: return .blocked(.transcriptionFailed)
+    case .typed?, .nothingToType?: return .hidden
+    case .blockedSecureInput?: return .blocked(.secureInput)
+    case .failed?: return .blocked(.typingFailed)
+    }
+}
+
+enum Permissions {
+    /// Needed to see the trigger key and to type the text.
+    static var accessibility: Bool { AXIsProcessTrusted() }
+
+    static var microphone: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+
+    /// Shows the system prompt that points the user to Privacy & Security > Accessibility.
+    static func promptAccessibility() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+}

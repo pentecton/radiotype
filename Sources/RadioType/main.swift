@@ -1,0 +1,546 @@
+// RadioType: hold the trigger key, speak, let go, and the words are typed where the cursor is.
+//
+// This file is the app itself: start-up, the menu bar item, and the dictation state machine
+//     idle → recording (key held, or hands-free after a double-tap) → transcribing and typing → idle
+// Everything runs on the main thread except whisper and typing, which run one job at a time on `work`.
+// Audio and text stay in memory. Production builds write no log at all; development builds (bundle.sh --dev) log
+// state names, error codes and sound levels, never what was said.
+
+import AppKit
+import Carbon.HIToolbox   // IsSecureEventInputEnabled
+#if RT_DEV_LOG
+import os
+
+private let devLogger = Logger(subsystem: "RadioType", category: "dev")
+#endif
+
+/// Development builds only (`scripts/bundle.sh --dev`): one line in the system log, shown in Console. Pass state
+/// names, error codes and numbers, never what was said. In any other build the body is empty and the message is
+/// never built, so the production binary holds no logging code; bundle.sh checks that.
+@inline(__always) func devLog(_ message: @autoclosure () -> String) {
+    #if RT_DEV_LOG
+    let text = message()
+    devLogger.log("\(text, privacy: .public)")
+    #endif
+}
+
+/// True if another process runs an app with this bundle ID. Not in a build without a bundle (tests, `swift run`).
+func anotherCopyIsRunning() -> Bool {
+    guard let id = Bundle.main.bundleIdentifier else { return false }
+    let me = ProcessInfo.processInfo.processIdentifier
+    return NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { $0.processIdentifier != me }
+}
+
+/// What the parts of one dictation share, used only on the `work` queue: once a part could not be typed, no later
+/// part of that dictation is typed. The object also names its dictation: the main thread compares it by identity.
+final class DictationParts: @unchecked Sendable {
+    var failed = false
+}
+
+/// The delegate of a second copy. Once launched (only then can the app come to the front), it says that another copy
+/// runs, and quits. The app's own delegate is never made, so this copy does not record, type or change the sound.
+@MainActor
+final class AnotherCopy: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let alert = NSAlert()
+        alert.messageText = "RadioType is already running"
+        alert.informativeText = "Its icon is in the menu bar. To use this copy instead, quit the other one first."
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        NSApp.terminate(nil)
+    }
+}
+
+// First, before whisper.cpp is ever called.
+clearWhisperEnvironment()
+
+// NSApplication comes first: the indicator panel and Typist's Accessibility queries need it to exist.
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+
+// One copy at a time. Two copies (say, one from Homebrew and one from a download) would both record and both type
+// every dictation, and the start of a second copy would give back the sound that the first one lowered while it
+// records. So a second copy gets a delegate that only says why it stops, and stops.
+if anotherCopyIsRunning() {
+    devLog("another copy is running")
+    let notice = MainActor.assumeIsolated { AnotherCopy() }
+    app.delegate = notice
+    app.run()   // does not return: the notice quits the app
+}
+
+// Top-level code runs on the main thread. A global, so the delegate lives as long as the app (the property is weak).
+let delegate = MainActor.assumeIsolated { AppDelegate() }
+app.delegate = delegate
+app.run()
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let trigger = Trigger()
+    private let microphone = Microphone()
+    private let indicator = Indicator()
+
+    private let work = DispatchQueue(label: "RadioType.work")   // serial: whisper and typing
+    private var whisper: Whisper?                                  // created and used only on `work`
+
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let menu = NSMenu()
+    private var statusLine: NSMenuItem?   // the menu's first line, retitled while the menu is open
+    private let setup = SetupWindow()
+    private var downloader: ModelDownload?
+    private var rejectedFileDate: Date?   // the model file that last failed verification
+
+    private var model = ModelState.missing {
+        didSet {
+            guard model != oldValue else { return }
+            showModelStatus()
+            if case .verifying = model, case .verifying = oldValue { return }   // log the stage, not every percent
+            devLog("model \(model)")
+            if model == .invalid || model == .loadFailed { setup.show() }
+        }
+    }
+
+    private var download = DownloadState.idle {
+        didSet { showModelStatus() }
+    }
+
+    private var phase = Phase.idle {
+        didSet { devLog("\(phase)") }
+    }
+    private var recordingNumber = 0   // counts recordings, so a late end-of-recording timer stops only its own
+    private var handsFree = false     // recording after a double-tap; the next key down ends it
+    private var parts = DictationParts()   // the running dictation's parts; replaced by each new dictation
+    private var partNumber = 0             // parts cut off the running dictation so far
+
+    private func block(secureInput: Bool = false) -> BlockReason? {
+        blockReason(accessibility: Permissions.accessibility, microphone: Permissions.microphone, model: model,
+                    secureInput: secureInput)
+    }
+
+    // MARK: - Launch
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        SoundOutput.restore()   // a crash or forced quit during a dictation may have left the sound muted or lowered
+        menu.delegate = self
+        statusItem.menu = menu
+        statusItem.button?.image = menuBarIcon()
+
+        trigger.onDown = { [weak self] in self?.keyDown() }
+        trigger.onPress = { [weak self] in self?.startRecording() }
+        trigger.onRelease = { [weak self] in self?.finishRecordingAfterTail() }
+        trigger.onTap = { [weak self] in self?.discardTap() }
+        trigger.onDoubleTap = { [weak self] in self?.startHandsFree() }
+        microphone.onPartReady = { [weak self] in self?.handlePart() }
+        microphone.onDeviceChange = { [weak self] in self?.microphoneStopped() }
+        microphone.onLevel = { [weak self] level in self?.indicator.setLevel(level) }
+
+        setup.onDownload = { [weak self] in self?.startDownload() }
+        setup.onCancelDownload = { [weak self] in self?.cancelDownload() }
+
+        loadModel()
+        startTriggerWhenTrusted()
+
+        // No permission prompt at launch: the setup window explains each one and asks when the user is ready.
+        if !Permissions.microphone || !Permissions.accessibility || Settings.modelFileDate == nil {
+            setup.show()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SoundOutput.restore()
+    }
+
+    // MARK: - Model
+
+    /// Retitles the open menu's first line and updates the setup window.
+    private func showModelStatus() {
+        refreshStatusLine()
+        setup.update(model: model, download: download)
+    }
+
+    /// The status line's text and coloured symbol. The line is not a command, so it is disabled; its text is set
+    /// in the normal label colour so that it does not read as a greyed-out command.
+    private func refreshStatusLine() {
+        guard let statusLine else { return }
+        let current = block()
+        statusLine.attributedTitle = NSAttributedString(
+            string: menuTitle(current, model: model, download: download),
+            attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.menuFont(ofSize: 0)])
+        let symbol = menuStatusSymbol(current, download: download)
+        statusLine.image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [symbol.color]))
+    }
+
+    /// The default model, from its pinned address, only when the user asks for it. One download at a time.
+    private func startDownload() {
+        guard downloader == nil else { return }
+        if model == .missing, Settings.modelFileDate != nil { return loadModel() }   // finished despite Cancel
+        if model == .loadFailed { return loadModel() }   // the file passed its check: load it again, not download it
+
+        let downloader = ModelDownload(model: Settings.model, directory: Settings.modelsDirectory)
+        downloader.onProgress = { [weak self] received in self?.download = .downloading(received: received) }
+        downloader.onFinish = { [weak self] ok in
+            guard let self else { return }
+            self.downloader = nil
+            self.download = ok ? .idle : .failed
+            if ok { self.loadModel() }
+        }
+        self.downloader = downloader
+        download = .downloading(received: 0)
+        downloader.start()
+    }
+
+    private func cancelDownload() {
+        downloader?.cancel()
+        (downloader, download) = (nil, .idle)
+    }
+
+    /// A model installed (or replaced) after launch is picked up when the menu opens or the key is pressed.
+    /// Not while a load or a download is running, and not again for the same file that failed verification
+    /// (re-reading 574 MB on every key press would stall the Mac and keep raising the setup window).
+    private func retryModelIfNeeded() {
+        guard downloader == nil, model == .missing || model == .invalid else { return }
+        if model == .invalid, Settings.modelFileDate == rejectedFileDate { return }
+        loadModel()
+    }
+
+    /// Verifying and loading take a few seconds, so they run on `work`; progress comes back to the main thread.
+    private func loadModel() {
+        guard let fileDate = Settings.modelFileDate else { return model = .missing }
+
+        model = .verifying(0)
+        work.async {
+            let (whisper, state) = Self.openModel { stage in DispatchQueue.main.async { self.model = stage } }
+            DispatchQueue.main.async {
+                if state == .invalid { self.rejectedFileDate = fileDate }
+                (self.whisper, self.model) = (whisper, state)
+            }
+        }
+    }
+
+    /// Runs on `work`. `report` gets the verifying progress (about 70 steps for the 574 MB file), then `.loading`.
+    private nonisolated static func openModel(report: @escaping (ModelState) -> Void) -> (Whisper?, ModelState) {
+        do {
+            let verified = try readVerifiedModel(at: Settings.modelFile, expected: Settings.model) {
+                report(.verifying($0))
+            }
+            report(.loading)
+            return (try Whisper(verified), .ready)
+        } catch {
+            devLog("model error \((error as NSError).domain) \((error as NSError).code)")
+            return (nil, modelState(after: error))
+        }
+    }
+
+    /// The trigger can only listen once Accessibility is granted, so retry every 2 s until it is.
+    private func startTriggerWhenTrusted() {
+        trigger.start()
+        guard !Permissions.accessibility else { return }
+
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard Permissions.accessibility else { return }
+                self?.trigger.start()
+                timer.invalidate()
+            }
+        }
+    }
+
+    // MARK: - Dictation
+
+    /// In hands-free mode, any key down ends the recording at once (no tail) and the rest of that press is ignored,
+    /// so a double-tap or a hold that ends hands-free does not start another recording.
+    private func keyDown() {
+        guard handsFree else { return openMicrophone() }
+        trigger.endPress()
+        finishRecording()
+    }
+
+    /// Second tap of a double-tap: the microphone has been listening since that tap went down.
+    private func startHandsFree() {
+        guard Settings.doubleTapHandsFree else { return discardTap() }
+        if phase == .recording, !handsFree { return continueHandsFree() }
+        startRecording(handsFree: true)
+    }
+
+    /// The first tap was held just long enough (150–300 ms) to start a recording, which is still in its 0.25 s tail.
+    /// It goes on hands-free instead of ending; what it heard so far stays in it.
+    private func continueHandsFree() {
+        recordingNumber += 1   // the tail's timer no longer ends it
+        handsFree = true
+        devLog("hands-free (continued)")
+        indicator.set(.handsFree)
+    }
+
+    /// Key down: the microphone opens at once, so the first syllable is kept, but nothing shows until the hold is
+    /// confirmed. If anything would block the dictation, it stays closed and `startRecording` says why.
+    private func openMicrophone() {
+        guard phase == .idle, block(secureInput: IsSecureEventInputEnabled()) == nil else { return }
+        let started = ProcessInfo.processInfo.systemUptime
+        do {
+            try microphone.start()
+        } catch {
+            return   // startRecording tries again and reports the error
+        }
+        devLog(String(format: "microphone started in %.0f ms", (ProcessInfo.processInfo.systemUptime - started) * 1000))
+        phase = .armed
+    }
+
+    /// Released before the hold threshold: a tap, not a dictation. What the microphone heard is wiped, never
+    /// transcribed.
+    private func discardTap() {
+        guard phase == .armed else { return }
+        Audio(microphone.stop()).wipe()
+        phase = .idle
+    }
+
+    /// Key held past the hold threshold, or a double-tap.
+    private func startRecording(handsFree: Bool = false) {
+        if phase == .armed {   // the microphone has been listening since the key went down
+            beginRecording(handsFree: handsFree)
+            return
+        }
+        guard phase == .idle else { return }   // still transcribing the last one
+        retryModelIfNeeded()
+
+        // Typing would be refused under secure input, so say so now rather than after the user has spoken.
+        if let reason = block(secureInput: IsSecureEventInputEnabled()) {
+            devLog("blocked \(reason)")
+            indicator.set(.blocked(reason))
+            return
+        }
+
+        do {
+            try microphone.start()
+        } catch {
+            devLog("microphone error \((error as NSError).domain) \((error as NSError).code)")
+            indicator.set(.blocked(.microphoneError))
+            return
+        }
+        beginRecording(handsFree: handsFree)
+    }
+
+    private func beginRecording(handsFree: Bool) {
+        recordingNumber += 1
+        (parts, partNumber) = (DictationParts(), 0)
+        phase = .recording
+        self.handsFree = handsFree
+        if handsFree { devLog("hands-free") }
+        indicator.set(handsFree ? .handsFree : .listening)
+        SoundOutput.quiet(Settings.dictationSound)
+    }
+
+    /// Key released: records 0.25 s more, because people let go of the key while still saying the last word.
+    private func finishRecordingAfterTail() {
+        guard phase == .recording else { return }
+        let number = recordingNumber
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.recordingNumber == number else { return }
+            self.finishRecording()
+        }
+    }
+
+    /// The microphone stopped by itself because the input device changed. Before the hold is confirmed there is
+    /// nothing worth keeping, so back to idle: the confirmed hold then opens the microphone again, on the new device.
+    /// (Left armed, the hold would show "listening" while the stopped microphone hears nothing.)
+    private func microphoneStopped() {
+        guard phase == .armed else { return finishRecording() }
+        Audio(microphone.stop()).wipe()
+        phase = .idle
+    }
+
+    /// The microphone cut a part off the running dictation (about every 5 minutes, at a quiet moment). The part is
+    /// typed while the recording goes on, and nothing on the island changes.
+    private func handlePart() {
+        // Straight into Audio: no second reference to the samples, so wipe() zeroes them in place, not a copy.
+        guard phase == .recording, let audio = microphone.takePart().map(Audio.init) else { return }
+        partNumber += 1
+        devLog("part \(partNumber)")
+        switch action(afterPart: partNumber, hasSpeech: shouldTranscribe(audio.samples)) {
+        case .typeAndContinue:
+            transcribeAndType(audio, hasSpeech: true, last: false)
+        case .typeAndEnd(let reason):
+            transcribeAndType(audio, hasSpeech: true, last: false)
+            finishRecording(endingWith: reason)
+        case .end(let reason):
+            audio.wipe()
+            endDictation(showing: reason)
+        }
+    }
+
+    /// Ends the dictation without typing what the microphone still holds. `reason` shows once the parts before
+    /// it are typed.
+    private func endDictation(showing reason: BlockReason) {
+        handsFree = false
+        Audio(microphone.stop()).wipe()
+        SoundOutput.restore()
+        phase = .transcribing
+        indicator.set(.transcribing)
+        transcribeAndType(Audio([]), hasSpeech: false, last: true, endLabel: reason)
+    }
+
+    /// Key released, hands-free ended, the input device changed, or the time limit. `endLabel` shows after the
+    /// text is typed.
+    private func finishRecording(endingWith endLabel: BlockReason? = nil) {
+        guard phase == .recording else { return }
+        handsFree = false
+
+        let audio = Audio(microphone.stop())   // stop() is also needed after the microphone stopped itself
+        SoundOutput.restore()                  // sound back now, not after the transcription
+        // levels and length only, for tuning the gate
+        devLog(String(format: "sound %.2f s recorded, loudest sample %.0f dBFS, ",
+                      Double(audio.samples.count) / 16_000, 20 * log10(max(peak(of: audio.samples), 1e-9)))
+               + "\(speechCheck(audio.samples))")
+        let hasSpeech = shouldTranscribe(audio.samples)
+        guard hasSpeech || partNumber > 0 else {   // a short dictation without speech: nothing waits on `work`
+            audio.wipe()
+            indicator.set(.hidden)
+            phase = .idle
+            return
+        }
+        if !hasSpeech { audio.wipe() }   // the end of a long dictation: still wait for its parts to be typed
+
+        phase = .transcribing
+        indicator.set(.transcribing)
+        transcribeAndType(audio, hasSpeech: hasSpeech, last: true, endLabel: endLabel)
+    }
+
+    /// Transcribes `audio` and types the text on `work`, after every part sent before it. Only after the `last` one
+    /// is Return pressed (if that is set), the island updated and the app idle again. A part that cannot be typed
+    /// ends the dictation, and no later part of it is typed.
+    private func transcribeAndType(_ audio: Audio, hasSpeech: Bool, last: Bool, endLabel: BlockReason? = nil) {
+        let parts = self.parts
+        let whisper = self.whisper
+        let language = Settings.language
+        let pressReturn = last && Settings.pressReturn
+        work.async {
+            guard !parts.failed else {   // the failure already ended the dictation and set the island
+                audio.wipe()
+                return
+            }
+            var result: TypeResult? = .nothingToType
+            if hasSpeech {
+                let text = whisper?.transcribe(audio.samples, language: language)   // nil: whisper.cpp failed
+                audio.wipe()
+                result = text.map { Typist.type($0, pressReturn: pressReturn) }   // nil when whisper.cpp failed
+            }
+            let state = indicatorState(after: result)
+            if state != .hidden { parts.failed = true }
+            guard last || state != .hidden else { return }   // a typed part: the recording goes on
+
+            DispatchQueue.main.async {
+                devLog(result.map { "\($0)" } ?? "transcription failed")
+                guard self.parts === parts else { return }   // a later dictation has started
+                if state != .hidden, self.phase == .recording {   // a part failed while the recording went on
+                    self.handsFree = false
+                    Audio(self.microphone.stop()).wipe()
+                    SoundOutput.restore()
+                }
+                self.indicator.set(state != .hidden ? state : endLabel.map { .blocked($0) } ?? .hidden)
+                self.phase = .idle
+            }
+        }
+    }
+
+    // MARK: - Menu (rebuilt each time it opens, so permission changes show up)
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menu.removeAllItems()
+        retryModelIfNeeded()
+
+        // Every item has a symbol, so all titles start at the same edge. (macOS 26 gives Quit a symbol of its own
+        // and pushes every item without one to the right.)
+        let needsSetup = menuNeedsSetup(block())
+        statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+        statusLine?.isEnabled = false
+        refreshStatusLine()
+        if needsSetup { menu.addItem(item("Finish Setup…", #selector(showSetup), symbol: "checklist")) }
+        menu.addItem(.separator())
+
+        menu.addItem(submenu("Trigger Key", symbol: Settings.triggerKey.symbol,
+                             TriggerKey.allCases.map { ($0.title, $0.rawValue, $0.symbol) },
+                             current: Settings.triggerKey.rawValue, #selector(chooseTriggerKey(_:))))
+        menu.addItem(submenu("Spoken Language", symbol: "character.bubble",
+                             Settings.languages.map { ($0.title, $0.code, nil) },
+                             current: Settings.language, #selector(chooseLanguage(_:))))
+        let options = NSMenu()
+        options.addItem(item("Double-Tap for Hands-Free", #selector(toggleDoubleTap), symbol: "hand.tap",
+                             on: Settings.doubleTapHandsFree))
+        options.addItem(item("Press Return After Typing", #selector(togglePressReturn), symbol: "return",
+                             on: Settings.pressReturn))
+        options.addItem(submenu("While Dictating", symbol: Settings.dictationSound.symbol,
+                                DictationSound.allCases.map { ($0.title, $0.rawValue, $0.symbol) },
+                                current: Settings.dictationSound.rawValue, #selector(chooseDictationSound(_:))))
+        let more = item("Additional Options", nil, symbol: "slider.horizontal.3")
+        more.submenu = options
+        menu.addItem(more)
+        menu.addItem(.separator())
+
+        #if RT_DEV_LOG
+        let dev = menu.addItem(withTitle: "Development build: logging on", action: nil, keyEquivalent: "")
+        dev.image = NSImage(systemSymbolName: "ladybug", accessibilityDescription: nil)
+        dev.isEnabled = false
+        menu.addItem(.separator())
+        #endif
+        if !needsSetup { menu.addItem(item("Setup…", #selector(showSetup), symbol: "checklist")) }
+        // The app's name is on this one item only: the menu bar icon does not say which app the menu belongs to.
+        menu.addItem(item("About RadioType", #selector(showAbout), symbol: "info.circle"))
+        menu.addItem(.separator())
+        let quit = menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)),
+                                keyEquivalent: "q")
+        quit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
+    }
+
+    /// `on`: the item shows a checkmark.
+    private func item(_ title: String, _ action: Selector?, value: String? = nil, symbol: String? = nil,
+                      on: Bool = false) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = value
+        item.state = on ? .on : .off
+        item.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        return item
+    }
+
+    /// A menu row that opens `choices`, showing the current choice under its title. The current choice gets a
+    /// checkmark; each item carries its value.
+    private func submenu(_ title: String, symbol: String, _ choices: [(title: String, value: String, symbol: String?)],
+                         current: String, _ action: Selector) -> NSMenuItem {
+        let choicesMenu = NSMenu()
+        for choice in choices {
+            choicesMenu.addItem(item(choice.title, action, value: choice.value, symbol: choice.symbol,
+                                     on: choice.value == current))
+        }
+
+        let item = item(title, nil, symbol: symbol)
+        item.submenu = choicesMenu
+        let currentTitle = choices.first { $0.value == current }?.title ?? ""
+        item.subtitle = currentTitle
+        return item
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        statusLine = nil
+    }
+
+    @objc private func showSetup() { setup.show() }
+    @objc private func showAbout() { About.show() }
+
+    @objc private func chooseTriggerKey(_ sender: NSMenuItem) {
+        if let key = (sender.representedObject as? String).flatMap(TriggerKey.init(rawValue:)) {
+            Settings.triggerKey = key
+        }
+    }
+
+    @objc private func toggleDoubleTap() { Settings.doubleTapHandsFree.toggle() }
+    @objc private func togglePressReturn() { Settings.pressReturn.toggle() }
+
+    @objc private func chooseDictationSound(_ sender: NSMenuItem) {
+        if let choice = (sender.representedObject as? String).flatMap(DictationSound.init(rawValue:)) {
+            Settings.dictationSound = choice
+        }
+    }
+
+    @objc private func chooseLanguage(_ sender: NSMenuItem) {
+        if let code = sender.representedObject as? String { Settings.language = code }
+    }
+}

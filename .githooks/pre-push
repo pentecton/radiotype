@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Refuses to push a release tag v<version> whose commit holds another version in Resources/Info.plist.
+# The release workflow refuses such a tag as well (scripts/release-tag.sh), but only after the tag is on GitHub.
+# Install it once per clone with: make hooks
+# git passes one line per pushed ref on stdin: <local ref> <local sha> <remote ref> <remote sha>
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+source "$ROOT/scripts/config.sh"
+
+refused=0
+while read -r local_ref local_sha _ _; do
+  [[ "$local_ref" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+  [[ "$local_sha" =~ ^0+$ ]] && continue   # a deleted tag
+  tag="${local_ref#refs/tags/}"
+  commit="$(git rev-parse --verify --quiet "$local_sha^{commit}" 2>/dev/null || true)"
+  if [[ -z "$commit" ]]; then
+    echo "pre-push: refused $tag: it does not point to a commit." >&2
+    refused=1
+    continue
+  fi
+  version="$(plist_version "$commit")"
+  if [[ "$tag" != "v$version" ]]; then
+    echo "pre-push: refused $tag: Resources/Info.plist at ${commit:0:7} says '${version:-no version}'." >&2
+    echo "  Set the version to ${tag#v} on main first, then: make tag" >&2
+    echo "  Remove the wrong tag: git tag -d $tag" >&2
+    refused=1
+  fi
+done
+exit "$refused"

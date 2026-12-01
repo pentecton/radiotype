@@ -1,0 +1,8 @@
+# The owner of every file. GitHub asks this owner for a review of each pull request. No ruleset
+# requires that review: the project has one maintainer, who cannot approve their own pull request.
+* @radekk
+
+# The release pipeline and the scripts that it runs, named on their own lines. The last matching line
+# decides, so these keep their owner if someone later adds a line for another path above them.
+/.github/ @radekk
+/scripts/ @radekk

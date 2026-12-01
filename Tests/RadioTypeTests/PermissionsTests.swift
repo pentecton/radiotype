@@ -1,0 +1,114 @@
+import XCTest
+@testable import RadioType
+
+final class PermissionsTests: XCTestCase {
+    func testMenuTitles() {
+        XCTAssertEqual(menuTitle(.needsAccessibility, model: .missing, download: .idle), "Accessibility is off")
+        XCTAssertEqual(menuTitle(.needsMicrophone, model: .missing, download: .idle), "Microphone is off")
+        XCTAssertEqual(menuTitle(.loadingModel, model: .loading, download: .idle), "Loading model…")
+        XCTAssertEqual(menuTitle(.noModel, model: .missing, download: .failed), "Model download failed")
+        XCTAssertEqual(menuTitle(nil, model: .ready, download: .idle),
+                       "Ready. Hold \(Settings.triggerKey.title) to dictate")
+    }
+
+    /// Green when ready, grey while busy, orange when the user is needed. A misspelt SF Symbol draws nothing.
+    func testMenuStatusSymbols() {
+        XCTAssertEqual(menuStatusSymbol(nil, download: .idle).color, .systemGreen)
+        XCTAssertEqual(menuStatusSymbol(.loadingModel, download: .idle).color, .secondaryLabelColor)
+        XCTAssertEqual(menuStatusSymbol(.noModel, download: .downloading(received: 1)).color, .secondaryLabelColor)
+        for block: BlockReason in [.needsAccessibility, .needsMicrophone, .noModel, .modelFailedCheck, .modelLoadFailed] {
+            XCTAssertEqual(menuStatusSymbol(block, download: .idle).color, .systemOrange, "\(block)")
+            XCTAssertTrue(menuNeedsSetup(block), "\(block)")
+        }
+        XCTAssertFalse(menuNeedsSetup(nil))
+        XCTAssertFalse(menuNeedsSetup(.loadingModel))
+        for (block, download) in [(nil, .idle), (.loadingModel, .idle), (.noModel, .idle),
+                                  (.noModel, .downloading(received: 1))] as [(BlockReason?, DownloadState)] {
+            let name = menuStatusSymbol(block, download: download).name
+            XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
+        }
+    }
+
+    func testModelStatusText() {
+        XCTAssertEqual(modelStatusText(.missing, .downloading(received: 312_000_000)), "Downloading model… 312 of 574 MB")
+        XCTAssertEqual(modelStatusText(.verifying(0.29), .idle), "Verifying model… 29 %")   // 28.999…
+        XCTAssertEqual(modelStatusText(.loading, .idle), "Loading model…")
+        XCTAssertEqual(modelStatusText(.ready, .idle), "Model ready")
+        XCTAssertEqual(modelStatusText(.invalid, .idle), "Model file failed verification")
+        XCTAssertEqual(modelStatusText(.loadFailed, .idle), "Model could not be loaded")   // not a bad file
+        XCTAssertEqual(modelStatusText(.missing, .failed), "Model download failed")
+        XCTAssertEqual(modelStatusText(.invalid, .failed), "Model download failed")   // replacing a bad file
+        XCTAssertEqual(modelStatusText(.missing, .idle), "Model not installed")
+    }
+
+    /// The same waveform in every state, tinted by macOS (white on a dark menu bar, black on a light one).
+    func testMenuBarIconIsATemplateWaveform() throws {
+        let image = menuBarIcon()
+        XCTAssertTrue(image.isTemplate)
+        XCTAssertEqual(image.size, CGSize(width: 18, height: 18))
+        XCTAssertEqual(image.accessibilityDescription, "RadioType")
+
+        let pixels = try render(image)
+        for x in [3.0, 6, 9, 12, 15] { XCTAssertGreaterThan(pixels(x, 9).a, 200, "bar at \(x)") }
+        for x in [4.5, 7.5, 10.5, 13.5] { XCTAssertEqual(pixels(x, 9).a, 0, "gap at \(x)") }
+        XCTAssertGreaterThan(pixels(9, 3).a, 200)   // the middle bar is 14 pt tall
+        XCTAssertEqual(pixels(3, 3).a, 0)           // the outer ones are 6 pt
+    }
+
+    /// Draws `image` at 4× and returns a lookup of RGBA by point (y up).
+    private func render(_ image: NSImage) throws -> (CGFloat, CGFloat) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let scale: CGFloat = 4, w = Int(image.size.width * scale), h = Int(image.size.height * scale)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+        NSGraphicsContext.restoreGraphicsState()
+        let data = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        return { x, y in
+            withExtendedLifetime(ctx) {   // `data` belongs to the context
+                let px = min(Int(x * scale), w - 1), py = min(Int(y * scale), h - 1)
+                let i = (h - 1 - py) * w * 4 + px * 4   // bitmap memory starts at the top row
+                return (data[i], data[i + 1], data[i + 2], data[i + 3])
+            }
+        }
+    }
+
+    func testDictationEndsBlockedOnAnyFailure() {
+        XCTAssertEqual(indicatorState(after: .typed), .hidden)
+        XCTAssertEqual(indicatorState(after: .nothingToType), .hidden)
+        XCTAssertEqual(indicatorState(after: .blockedSecureInput), .blocked(.secureInput))
+        XCTAssertEqual(indicatorState(after: .failed), .blocked(.typingFailed))
+        // nil: whisper.cpp failed, so nothing was typed and typing is not what went wrong
+        XCTAssertEqual(indicatorState(after: nil), .blocked(.transcriptionFailed))
+    }
+
+    /// After each part: type it and go on. A part without speech ends the dictation untyped (a forgotten
+    /// microphone). The 12th part, about 60 minutes in, is typed and ends it.
+    func testWhatFollowsAPart() {
+        XCTAssertEqual(action(afterPart: 1, hasSpeech: true), .typeAndContinue)
+        XCTAssertEqual(action(afterPart: 11, hasSpeech: true), .typeAndContinue)
+        XCTAssertEqual(action(afterPart: 12, hasSpeech: true), .typeAndEnd(.timeLimit))
+        XCTAssertEqual(action(afterPart: 3, hasSpeech: false), .end(.noSpeech))
+        XCTAssertEqual(action(afterPart: 12, hasSpeech: false), .end(.noSpeech))
+        XCTAssertEqual(BlockReason.noSpeech.label, "No speech")
+        XCTAssertEqual(BlockReason.timeLimit.label, "Time limit reached")
+    }
+
+    /// The first unmet need wins: Accessibility, then Microphone, then the model, then a password field.
+    func testBlockReasonOrder() {
+        func reason(_ accessibility: Bool, _ microphone: Bool, _ model: ModelState, secure: Bool = false) -> BlockReason? {
+            blockReason(accessibility: accessibility, microphone: microphone, model: model, secureInput: secure)
+        }
+        XCTAssertNil(reason(true, true, .ready))
+        XCTAssertEqual(reason(true, true, .ready, secure: true), .secureInput)
+        XCTAssertEqual(reason(false, false, .missing, secure: true), .needsAccessibility)
+        XCTAssertEqual(reason(true, false, .missing), .needsMicrophone)
+        XCTAssertEqual(reason(true, true, .verifying(0.4)), .loadingModel)
+        XCTAssertEqual(reason(true, true, .loading), .loadingModel)
+        XCTAssertEqual(reason(true, true, .missing), .noModel)
+        XCTAssertEqual(reason(true, true, .invalid, secure: true), .modelFailedCheck)
+        XCTAssertEqual(reason(true, true, .loadFailed), .modelLoadFailed)
+    }
+}

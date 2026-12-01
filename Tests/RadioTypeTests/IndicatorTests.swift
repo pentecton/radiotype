@@ -1,0 +1,87 @@
+import ImageIO
+import XCTest
+@testable import RadioType
+
+final class IndicatorTests: XCTestCase {
+    func testDisplayLevelMapsMinus50To0AndMinus10To1dBFS() {
+        XCTAssertEqual(displayLevel(0), 0)
+        XCTAssertEqual(displayLevel(1), 1)
+        XCTAssertEqual(displayLevel(0.1), 0.75, accuracy: 0.001)
+        XCTAssertEqual(displayLevel(0.00316), 0, accuracy: 0.01)
+        XCTAssertEqual(displayLevel(-1), 0)
+    }
+
+    func testBarHeights() {
+        XCTAssertEqual(barHeights(level: 0, phase: 1), [4, 4, 4, 4, 4])
+        XCTAssertEqual(barHeights(level: .nan, phase: 1), [4, 4, 4, 4, 4])
+        let loud = barHeights(level: 1, phase: 2)
+        XCTAssertEqual(loud.count, 5)
+        XCTAssertTrue(loud.allSatisfy { $0 >= 4 && $0 <= 18 })
+        XCTAssertGreaterThan(Set(loud).count, 1)
+    }
+
+    /// Renders the open island in each state. With RT_RENDER=<dir> it also writes one PNG per state for review.
+    @MainActor func testOpenIslandDrawsNothingInsideTheNotch() throws {
+        let notchRect = CGRect(x: 226, y: 0, width: 188, height: 32)
+        let states: [(String, Indicator.State)] = [
+            ("recording", .listening), ("hands-free", .handsFree), ("transcribing", .transcribing),
+            ("blocked", .blocked(.secureInput)), ("loading", .blocked(.loadingModel)),
+        ]
+        for (name, state) in states {
+            let layers = IslandLayers()
+            layers.root.frame = CGRect(x: 0, y: 0, width: 640, height: 32)
+            layers.reset(notch: notchRect, real: true)
+            layers.show(state, motion: false)
+            if state.isRecording { layers.apply(level: 0.8, phase: 1) }
+            let image = try XCTUnwrap(render(layers.root, scale: 2))
+
+            let inside = pixels(image, in: notchRect.insetBy(dx: 2, dy: 2), scale: 2)
+            XCTAssertTrue(inside.allSatisfy { $0.r < 8 && $0.g < 8 && $0.b < 8 && $0.a > 247 }, "\(name): drawn inside the notch")
+            let farLeft = pixels(image, in: CGRect(x: 0, y: 0, width: 20, height: 32), scale: 2)
+            XCTAssertTrue(farLeft.allSatisfy { $0.a == 0 }, "\(name): island wider than expected")
+            let leftWing = pixels(image, in: CGRect(x: notchRect.minX - 130, y: 0, width: 130, height: 32), scale: 2)
+            XCTAssertTrue(leftWing.contains { $0.r > 150 || $0.g > 150 || $0.b > 150 }, "\(name): left wing is empty")
+
+            if let dir = ProcessInfo.processInfo.environment["RT_RENDER"] {
+                try writePNG(image, to: "\(dir)/island-\(name).png")
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private struct Pixel { let r, g, b, a: UInt8 }
+
+    private func render(_ layer: CALayer, scale: CGFloat) -> CGImage? {
+        let w = Int(layer.bounds.width * scale), h = Int(layer.bounds.height * scale)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        layer.render(in: ctx)
+        return ctx.makeImage()
+    }
+
+    /// RGBA of every pixel in `rect`, given in points with y up (the image's first row is its top).
+    private func pixels(_ image: CGImage, in rect: CGRect, scale: CGFloat) -> [Pixel] {
+        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return [] }
+        let row = image.bytesPerRow
+        var out: [Pixel] = []
+        for py in Int(rect.minY * scale)..<Int(rect.maxY * scale) {
+            let y = image.height - 1 - py
+            for px in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                let i = y * row + px * 4
+                out.append(Pixel(r: bytes[i], g: bytes[i + 1], b: bytes[i + 2], a: bytes[i + 3]))
+            }
+        }
+        return out
+    }
+
+    private func writePNG(_ image: CGImage, to path: String) throws {
+        let url = URL(fileURLWithPath: path) as CFURL
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+    }
+}

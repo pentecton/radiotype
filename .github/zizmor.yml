@@ -1,0 +1,7 @@
+# zizmor's settings (scripts/zizmor.sh). Its other audits run with their defaults.
+rules:
+  # Only GitHub's own actions. The repository setting "only actions by GitHub" says the same on GitHub's side.
+  forbidden-uses:
+    config:
+      allow:
+        - actions/*

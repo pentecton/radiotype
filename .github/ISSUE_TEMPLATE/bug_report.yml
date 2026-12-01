@@ -1,0 +1,48 @@
+name: Bug report
+description: The app does not do what the documentation says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report a vulnerability here. Use the Security tab, then "Report a vulnerability".
+        This project does not accept feature requests or pull requests. CONTRIBUTING.md tells you why.
+        Do not attach recordings. Do not paste private text that you dictated.
+  - type: input
+    id: version
+    attributes:
+      label: RadioType version
+      description: Menu bar icon, then About RadioType.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+      placeholder: "macOS 15.3, MacBook Air M2"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The steps that cause the problem.
+      placeholder: |
+        1. Hold the trigger key in TextEdit.
+        2. Say one sentence.
+        3. Release the key.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+    validations:
+      required: true

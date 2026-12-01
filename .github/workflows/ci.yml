@@ -1,0 +1,73 @@
+name: CI
+# Every push to a branch. Not pull requests: only the maintainer can open one, from a branch of this
+# repository, and the push to that branch has already run this workflow for the same commit. Not tags:
+# release.yml handles them.
+on:
+  push:
+    branches: ['**']
+permissions:
+  contents: read
+jobs:
+  # zizmor audits both workflows: actions pinned to a commit, no template injection, least permissions,
+  # no credentials left in the checkout, no cache in the release. On Linux: it needs no Mac.
+  workflows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/zizmor.sh
+  test:
+    # The same runner as the build job of release.yml. It has CMake, so nothing is installed here.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      # whisper.cpp changes only with its pin, so CI compiles it once and keeps the result. The key names
+      # the pin, the build script and the compiler, so a change of any of them compiles it again.
+      # Only this workflow uses the cache. A release compiles everything on a fresh machine
+      # (zizmor's cache-poisoning audit keeps caches out of release.yml).
+      - id: whisper
+        run: |
+          source scripts/config.sh
+          tools="$(cat scripts/build-whisper.sh; xcrun clang --version; cmake --version)"
+          echo "key=whisper-$WHISPER_COMMIT-$(shasum -a 256 <<<"$tools" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: .build/whisper
+          key: ${{ steps.whisper.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/build-whisper.sh
+      # The tests need the small model. The app's own downloader fetches it and checks its SHA-256.
+      - run: RT_DOWNLOAD=install swift test --arch arm64 --filter ModelDownloadTests.testDownloadsAndVerifies
+      - run: swift test --arch arm64
+      # The build of a release, without the signature: what the build job of release.yml runs.
+      - run: REPO_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" scripts/bundle.sh --release
+      # For the next job: the app, packed as for the release pipeline. tar keeps the executable bit.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: dist/RadioType-unsigned.tar
+          if-no-files-found: error
+          overwrite: true     # a second attempt of this job replaces the file of the first
+          retention-days: 1   # only the next job needs it
+  # The app that the job above built on the newest macOS, started on the oldest macOS that it supports
+  # (LSMinimumSystemVersion in Resources/Info.plist). Nothing is compiled here. The check proves that the app
+  # starts there and stays up, not more: all other tests, and every test by hand, run on the newest macOS.
+  # Keep the runner at the oldest supported macOS. launch-check.sh --oldest fails when the two differ.
+  oldest-macos:
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+      - run: scripts/launch-check.sh --oldest unsigned/RadioType-unsigned.tar

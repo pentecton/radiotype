@@ -1,0 +1,350 @@
+# Makes a release when a tag v<version> is pushed. Four jobs, each on its own fresh machine:
+#
+#   workflows audits both workflows of the tagged commit with zizmor. build waits for it.
+#   build     compiles the app and runs every test. It has no secrets and may only read the repository.
+#   sign      signs and notarizes the app that build made. It compiles nothing and runs only the
+#             tools of macOS. It is the one job that sees the Developer ID and the notary key, and
+#             it starts only after a reviewer of the "release" environment approves it.
+#   publish   records where the zip was built (build provenance), then makes the release: a draft
+#             with every file, a check of that draft, then public. It has no Apple secrets.
+#             It needs a public repository: on GitHub Team, a private one cannot record provenance.
+#
+# With immutable releases switched on in the repository settings, the published files and the tag
+# cannot change afterwards. That setting, like the others this file relies on, is not in the source.
+# scripts/zizmor.sh (CI runs it on every push) audits this file: actions pinned to a commit, no expression
+# inside a script, least permissions, no cache.
+name: Release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  # zizmor audits both workflows of the tagged commit, as CI does on every push. build waits for it, so a tag
+  # on a commit whose workflows fail the audit releases nothing.
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/zizmor.sh
+
+  build:
+    needs: workflows
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      # The whole history, so that release-tag.sh can see whether the commit is on main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - run: scripts/release-tag.sh "$GITHUB_REF_NAME"
+      - name: Record the tools of this build
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          cmake --version
+      - run: REPO_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" scripts/bundle.sh --release
+      # Every test, as CI runs them, but here on the machine and at the commit of the release. Nothing else
+      # proves that the tagged commit passes: a tag can be pushed while CI still runs, or after it failed.
+      # The security rules of the sources (SourcePolicyTests, see SECURITY.md) are among the tests.
+      # A release that fails one test is not uploaded.
+      # The tests need the small model. The app's own downloader fetches it and checks its SHA-256.
+      - run: RT_DOWNLOAD=install swift test --arch arm64 --filter ModelDownloadTests.testDownloadsAndVerifies
+      - run: swift test --arch arm64
+      - id: digest
+        run: |
+          sha256="$(cut -d' ' -f1 dist/RadioType-unsigned.tar.sha256)"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "Unsigned app (RadioType-unsigned.tar): SHA-256 \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: dist/RadioType-unsigned.tar
+          if-no-files-found: error
+          overwrite: true     # a second attempt of this job replaces the file of the first
+          retention-days: 5   # long enough to wait for the approval of the sign job
+
+  sign:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.sign.outputs.sha256 }}
+      zip: ${{ steps.sign.outputs.zip }}
+    steps:
+      # The scripts and the entitlements of the tagged commit. No submodule: nothing is compiled here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+      - id: sign
+        env:
+          UNSIGNED_SHA256: ${{ needs.build.outputs.sha256 }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          /bin/bash scripts/ci-sign.sh unsigned/RadioType-unsigned.tar
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          source scripts/config.sh
+          zip="$RELEASE_ZIP"   # RadioType-macos-arm64.zip, the same name in every release
+          sha256="$(cut -d' ' -f1 "dist/$zip.sha256")"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          echo "Signed and notarized ($zip): SHA-256 \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          # The publish job checks that the set of files is right.
+          path: |
+            dist/${{ steps.sign.outputs.zip }}
+            dist/${{ steps.sign.outputs.zip }}.sha256
+            dist/radiotype.rb
+          if-no-files-found: error
+          overwrite: true     # a second attempt of this job replaces the file of the first
+          retention-days: 5   # long enough to wait for the approval of the sign job
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write       # make the release
+      id-token: write       # sign the build provenance as this workflow run
+      attestations: write   # store the build provenance
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA256: ${{ needs.sign.outputs.sha256 }}
+      ZIP: ${{ needs.sign.outputs.zip }}   # the next step checks it against the tag before any use
+    steps:
+      # A tag that was deleted and pushed again at another commit must not get the files of this run.
+      # commits/refs/tags/<name>: never a branch of the same name, and an annotated tag gives its commit.
+      # (commits/tags/<name> answers "No commit found" for an annotated tag.)
+      - name: Check that the tag is still at the commit of this run
+        run: |
+          if ! tagged="$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"; then
+            echo "error: cannot read the tag $GITHUB_REF_NAME on GitHub (deleted while this run waited?)." >&2
+            echo "Nothing was published." >&2
+            exit 1
+          fi
+          if [[ "$tagged" != "$GITHUB_SHA" ]]; then
+            echo "error: the tag $GITHUB_REF_NAME is at $tagged, but this run built $GITHUB_SHA" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      # A release holds the zip, its SHA-256 and the Homebrew cask, and nothing else.
+      - name: Check the files of the sign job
+        working-directory: release
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          # RELEASE_ZIP in scripts/config.sh: the README links to this name; nothing else is published.
+          [[ "$ZIP" == "RadioType-macos-arm64.zip" ]] || { echo "error: unexpected zip name '$ZIP'" >&2; exit 1; }
+          expected="$ZIP"$'\n'"$ZIP.sha256"$'\nradiotype.rb'
+          found="$(ls -A | LC_ALL=C sort)"
+          if [[ "$found" != "$expected" ]]; then
+            echo "error: the sign job did not hand over exactly the files of $GITHUB_REF_NAME. Found:" >&2
+            echo "$found" >&2
+            exit 1
+          fi
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          [[ "$(sha256sum "$ZIP" | cut -d' ' -f1)" == "$SHA256" ]] || exit 1
+          sha256sum --check --strict "$ZIP.sha256"
+          ls -l
+      # Every release records the build provenance, or nothing is published. A private repository on
+      # GitHub Team cannot record it, so stop here with a clear reason. The visibility comes from GitHub's
+      # API at this moment, not from the event or from any input that a person can set.
+      - name: Check that the repository is public
+        run: |
+          private="$(gh api "repos/$GH_REPO" --jq .private)"
+          if [[ "$private" != false ]]; then
+            echo "error: $GITHUB_REF_NAME needs build provenance, which a private repository on GitHub Team cannot record (private: '$private'). Make the repository public first." >&2
+            exit 1
+          fi
+      # Build provenance: a signed statement that this run of this workflow, at this commit, made the zip.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/${{ needs.sign.outputs.zip }}
+      - name: Check the build provenance, before anything is public
+        run: |
+          gh attestation verify "release/$ZIP" --repo "$GH_REPO" \
+            --signer-workflow "$GH_REPO/.github/workflows/release.yml"
+      # The notes list what changed for users since the previous published release: the commits of the types
+      # feat, fix and perf, and every commit that marks a breaking change with "!" (Conventional Commits),
+      # oldest first. The text of a commit is data. Each subject is shown as code, where Markdown has no
+      # syntax, so a subject cannot put a link, a mention, a picture or HTML into the notes.
+      # The list is a convenience, not a check: if GitHub cannot give it, this step warns and the release
+      # goes out without it. Every other step of this job stops the release when it fails.
+      - name: List the changes since the previous release
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          : > changes.md
+          without_list() {
+            echo "::warning title=No list of changes::$1 The notes of $GITHUB_REF_NAME will not list the changes."
+            exit 0
+          }
+          # The previous release: the published one with the highest version below this one. A draft does
+          # not count, and neither does a tag that never became a release.
+          tags="$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.draft == false) | .tag_name')" \
+            || without_list "GitHub did not give the releases."
+          previous="$({ grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$tags" || true; echo "$GITHUB_REF_NAME"; } \
+            | sort -V -u | awk -v tag="$GITHUB_REF_NAME" '$0 == tag { print last; exit } { last = $0 }')"
+          if [[ -z "$previous" ]]; then
+            echo "No earlier release: the notes list no changes."
+            exit 0
+          fi
+          # Commits, not names: refs/tags/<name> is never a branch of the same name.
+          base="$(gh api "repos/$GH_REPO/commits/refs/tags/$previous" --jq .sha)" \
+            || without_list "GitHub did not give the commit of $previous."
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || without_list "GitHub gave no commit for $previous."
+          # One line for each listed commit: "<commit> <subject>". The subject is the first line of the
+          # message, at most 120 characters, with no control character. A backtick, the one character that
+          # could end the code span, becomes a double quote.
+          commits="$(gh api "repos/$GH_REPO/compare/$base...$GITHUB_SHA?per_page=100" --paginate --jq '
+            .commits[]
+            | select(.parents | length == 1)
+            | {sha, subject: ((.commit.message | split("\n")[0] // "")
+                              | gsub("[[:cntrl:]]"; " ") | gsub("`"; "\"") | .[0:120])}
+            | select(.subject | test("^((feat|fix|perf)(\\([^)]*\\))?!?|[a-z]+(\\([^)]*\\))?!): "))
+            | "\(.sha) \(.subject)"')" \
+            || without_list "GitHub did not compare $previous with $GITHUB_REF_NAME."
+          list=""
+          while read -r sha subject; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ && -n "$subject" ]] || continue
+            list+="$(printf -- '- `%s` ([%s](%s/%s/commit/%s))' \
+              "$subject" "${sha:0:7}" "$GITHUB_SERVER_URL" "$GH_REPO" "$sha")"$'\n'
+          done <<<"$commits"
+          {
+            printf '\n## Changes since %s\n\n' "${previous#v}"
+            if [[ -n "$list" ]]; then
+              printf '%s' "$list"
+            else
+              printf 'No new feature and no fix: internal changes only.\n'
+            fi
+            printf '\n[Every commit since %s](%s/%s/compare/%s...%s)\n' \
+              "${previous#v}" "$GITHUB_SERVER_URL" "$GH_REPO" "$previous" "$GITHUB_REF_NAME"
+          } > changes.md
+          cat changes.md
+      # A published immutable release takes no more files. So: a draft with every file, a check of
+      # that draft, and only then public. Every release is handled by its number, never by its tag,
+      # so a draft that an earlier run left cannot be the one that becomes public.
+      - name: Make the draft with every file
+        run: |
+          # Prints "<number> <draft: true or false>" for each release of this tag. A failed request
+          # returns 1, which stops the step: a failure must never read as "no release exists".
+          releases_of_tag() {
+            local list id draft name
+            list="$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | [.id, .draft, .tag_name] | @tsv')" || return 1
+            while IFS=$'\t' read -r id draft name; do
+              if [[ "$name" == "$GITHUB_REF_NAME" ]]; then echo "$id $draft"; fi
+            done <<<"$list"
+          }
+          existing="$(releases_of_tag)"
+          while read -r id draft; do
+            [[ -n "$id" ]] || continue
+            [[ "$id" =~ ^[0-9]+$ ]] || exit 1
+            if [[ "$draft" != true ]]; then
+              echo "error: the release $GITHUB_REF_NAME is already public" >&2
+              exit 1
+            fi
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"   # a draft that an earlier, failed run left
+          done <<<"$existing"
+          {
+            printf 'For Macs with Apple Silicon (M1 or later).\n\n'
+            printf 'SHA-256 of `%s`: `%s`\n\n' "$ZIP" "$SHA256"
+            printf 'Check the download before you open it (see "Check a release" in the README):\n\n'
+            printf '```\n'
+            printf 'gh release verify-asset %s %s --repo %s\n' "$GITHUB_REF_NAME" "$ZIP" "$GH_REPO"
+            printf 'gh attestation verify %s --repo %s --signer-workflow %s/.github/workflows/release.yml\n' "$ZIP" "$GH_REPO" "$GH_REPO"
+            printf '```\n'
+            cat changes.md   # empty for the first release, or when GitHub could not give the list
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "RadioType ${GITHUB_REF_NAME#v}" --notes-file notes.md release/*
+          # Exactly one release of this tag now exists, and it is the draft. GitHub's list of releases can
+          # lag a few seconds behind a release just made, so ask again for up to 30 s before giving up.
+          for attempt in 1 2 3 4 5 6; do
+            created="$(releases_of_tag)"
+            if [[ "$created" =~ ^[0-9]+\ true$ ]]; then break; fi
+            echo "The new draft is not in the list of releases yet (attempt $attempt of 6)."
+            sleep 5
+          done
+          if [[ ! "$created" =~ ^[0-9]+\ true$ ]]; then
+            echo "error: expected one draft of $GITHUB_REF_NAME, found: '$created'" >&2
+            exit 1
+          fi
+          id="${created% true}"
+          # The draft holds exactly the checked files, and GitHub's own digest of each is that of the file here.
+          assets="$(gh api "repos/$GH_REPO/releases/$id" --jq '.assets[] | [.name, .state, .digest] | @tsv' | LC_ALL=C sort)"
+          expected="$(for file in release/*; do
+            printf '%s\tuploaded\tsha256:%s\n' "${file#release/}" "$(sha256sum "$file" | cut -d' ' -f1)"
+          done | LC_ALL=C sort)"
+          if [[ "$assets" != "$expected" ]]; then
+            echo "error: the draft does not hold exactly the expected files. Found:" >&2
+            echo "$assets" >&2
+            exit 1
+          fi
+          echo "$id" > draft-id
+      - name: Publish
+        run: |
+          id="$(cat draft-id)"
+          [[ "$id" =~ ^[0-9]+$ ]] || exit 1
+          gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false --jq '.html_url'
+      # The same checks that a user can run.
+      - name: Check the published release
+        run: |
+          # Only the plain answer "false" may lead to the advice to delete the release. A failed
+          # request stops the step here, without that advice.
+          immutable="$(gh release view "$GITHUB_REF_NAME" --json isImmutable --jq .isImmutable)"
+          if [[ "$immutable" == false ]]; then
+            echo "error: the release is public, but it is not immutable." >&2
+            echo "Switch on immutable releases in the repository settings. Then delete this release" >&2
+            echo "and run this job again. The tag stays, because this release was not immutable." >&2
+            exit 1
+          elif [[ "$immutable" != true ]]; then
+            echo "error: GitHub did not say whether the release is immutable (answer: '$immutable')." >&2
+            echo "Do NOT delete the release. Check by hand: gh release verify $GITHUB_REF_NAME --repo $GH_REPO" >&2
+            exit 1
+          fi
+          verified=0
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+            if gh release verify "$GITHUB_REF_NAME"; then verified=1; break; fi
+            sleep 10
+          done
+          if (( ! verified )); then
+            echo "error: the release is public and immutable, but its release attestation did not verify yet." >&2
+            echo "Do NOT delete the release: the name of an immutable release cannot be used again." >&2
+            echo "Run the checks by hand later: gh release verify $GITHUB_REF_NAME --repo $GH_REPO" >&2
+            exit 1
+          fi
+          gh release verify-asset "$GITHUB_REF_NAME" "release/$ZIP"
