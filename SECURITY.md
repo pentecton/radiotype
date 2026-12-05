@@ -36,7 +36,7 @@ This file tells you three things:
   menu. It cannot make the app download or run anything.
 - The release pipeline and the signer of a release. GitHub Actions builds,
   signs and publishes each release (see "The release pipeline" below). The
-  Developer ID signature and the notarization tell you who signed the zip.
+  Developer ID signature and the notarization tell you who signed the disk image and the zip.
   The build provenance tells you which workflow and commit made it. The
   release attestation tells you that it did not change. None of them tells
   you that the code is safe. You can build the app yourself.
@@ -400,7 +400,10 @@ GitHub.
 
   After it signs, it checks that the signature is a Developer ID signature of
   the expected team. After notarization, it checks the stapled ticket and the
-  code requirement `notarized`.
+  code requirement `notarized`. Then it puts the stapled app into the disk
+  image (`scripts/make-dmg.sh`) and checks that each file of the app in the
+  image is the same. It signs the image, checks the team, and notarizes and
+  staples the image too. The zip and the disk image hold the same app.
 - `publish` does not get the Apple secrets. It does these steps in this order:
   1. It checks that the tag is still at the commit of the run.
   2. It records the build provenance and verifies it.
@@ -442,7 +445,7 @@ What you trust in addition, and the limits:
 - The split protects the key, not the app. If the `build` job produced a
   changed executable with the correct name, `sign` would sign it. The build
   provenance then still names the commit and the workflow that made it.
-- The workflow that builds the zip also records the provenance. A separate,
+- The workflow that builds the disk image and the zip also records the provenance. A separate,
   isolated builder does not do this.
 - The approval rule, the tag rules and the immutability of releases are
   settings of the repository. They are not in the source, and you cannot
@@ -464,12 +467,13 @@ Set `version` to the version of the release, as its page shows it, without the `
 ```
 version=1.0.0
 gh release verify "v$version" --repo pentecton/radiotype               # the release is immutable and attested
-gh release verify-asset "v$version" RadioType-macos-arm64.zip \
+gh release verify-asset "v$version" RadioType-macos-arm64.dmg \
   --repo pentecton/radiotype                                           # this file is the published one
-gh attestation verify RadioType-macos-arm64.zip --repo pentecton/radiotype \
+gh attestation verify RadioType-macos-arm64.dmg --repo pentecton/radiotype \
   --signer-workflow pentecton/radiotype/.github/workflows/release.yml  # the release workflow built it
-spctl --assess --type execute -vv RadioType.app                        # source=Notarized Developer ID
-codesign -dvv RadioType.app                                            # the signer, the team and the timestamp
+spctl -a -t open --context context:primary-signature -vv RadioType-macos-arm64.dmg  # source=Notarized Developer ID
+spctl --assess --type execute -vv /Applications/RadioType.app          # the app, after you copied it
+codesign -dvv /Applications/RadioType.app                              # the signer, the team and the timestamp
 ```
 
 - `--signer-workflow` accepts only a file that the release workflow attested.
@@ -478,9 +482,11 @@ codesign -dvv RadioType.app                                            # the sig
 - Releases are immutable. After GitHub publishes a release, nobody can change
   its files or move its tag. That includes the owner. The owner can delete the
   whole release, but no later release can use its tag again.
-- Without `gh`, download `RadioType-macos-arm64.zip.sha256` from the same release into the folder
-  that holds only that zip, and run
-  `shasum -a 256 -c RadioType-macos-arm64.zip.sha256`. This check tells you that the
+- For the zip, use its name in the commands above, unzip it, and run the
+  `spctl --assess --type execute` line on `RadioType.app`.
+- Without `gh`, download `RadioType-macos-arm64.dmg.sha256` from the same release into the folder
+  that holds only that disk image, and run
+  `shasum -a 256 -c RadioType-macos-arm64.dmg.sha256`. This check tells you that the
   download is complete. It does not tell you who made the file.
 
 `Sources/RadioType/Settings.swift` pins the size, the SHA-256 and the
