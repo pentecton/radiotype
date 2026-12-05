@@ -48,6 +48,9 @@ jobs:
       - run: swift test --arch arm64
       # The build of a release, without the signature: what the build job of release.yml runs.
       - run: REPO_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" scripts/bundle.sh --release
+      # The disk image of a release, with this ad hoc app. make-dmg.sh checks what it made, so a change that
+      # breaks the image fails here, on a push, and not in the sign job of a release.
+      - run: scripts/make-dmg.sh dist/RadioType.app dist/RadioType-macos-arm64.dmg
       # For the next job: the app, packed as for the release pipeline. tar keeps the executable bit.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

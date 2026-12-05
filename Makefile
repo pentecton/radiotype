@@ -3,7 +3,7 @@
 # The app name and bundle ID come from scripts/config.sh.
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help dev build test workflows reset-permissions run hooks tag
+.PHONY: help dev build dmg test workflows reset-permissions run hooks tag
 
 help: ## list the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{ printf "  make %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -13,6 +13,9 @@ dev: ## development build in dist/: logs state names and sound levels, never wha
 
 build: ## production build in dist/: no logging code (bundle.sh checks the binary)
 	scripts/bundle.sh
+
+dmg: ## disk image of the app in dist/, with the window of a release (signed as that app: ad hoc by default)
+	@source scripts/config.sh; scripts/make-dmg.sh "dist/$$APP_NAME.app" "dist/$$RELEASE_DMG"
 
 test: ## unit tests, with the security rules of the sources (SourcePolicyTests)
 	swift test --arch arm64

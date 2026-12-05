@@ -77,7 +77,13 @@ Then read:
 - `scripts/bundle.sh`, `Resources/` (Info.plist, entitlements, the icon as SVG),
   `scripts/make-icon.swift` (draws the icon at build time) and `Package.swift`
   (Apple frameworks and whisper.cpp only, without package dependencies).
-- `scripts/make-cask.sh`, which writes the Homebrew cask of a release.
+- `scripts/make-cask.sh`, which writes the Homebrew cask of a release, and
+  `scripts/make-dmg.sh`, which makes the disk image of a release from the app
+  and from `Resources/dmg/`. Two files there are binary: `background.tiff` (the
+  picture of the window, drawn from `background.svg`) and `DS_Store` (the
+  layout of the window, which Finder reads as data and does not run).
+  `scripts/make-dmg-layout.sh` made both on a Mac, from the SVG and from the
+  numbers at its top. Run it again to make them again.
 - `.github/workflows/release.yml`, which makes a release from a tag, and the
   scripts that it runs: `scripts/zizmor.sh` (the workflow audit),
   `scripts/release-tag.sh` (which tags may become a release),
@@ -189,5 +195,5 @@ jobs, each on its own fresh machine, make the release:
    compile anything, and it starts only after the maintainer approves it.
 4. `publish` records the build provenance and makes an immutable release.
 
-Each release also holds the Homebrew cask. [SECURITY.md](../SECURITY.md)
+Each release holds the disk image, the zip with the same app, and the Homebrew cask. [SECURITY.md](../SECURITY.md)
 describes the pipeline in full under "The release pipeline".

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
+<rect width="600" height="400" fill="#f1f1f3"/>
+<path d="M257 176H340M329 167l11 9-11 9" fill="none" stroke="#2b2b30" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="300" y="364" text-anchor="middle" font-family="Helvetica Neue, Helvetica" font-size="14" font-weight="500" fill="#3a3a3f">To install, drag RadioType to the Applications folder.</text>
+</svg>

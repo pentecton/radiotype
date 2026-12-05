@@ -54,6 +54,9 @@ check_whisper_pin() {
 # name (a browser renames the second, and the .sha256 line names the first), so "Check a release" in the README
 # says to use an empty folder.
 RELEASE_ZIP="$APP_NAME-macos-arm64.zip"
+# The disk image of a release, with the same app as the zip, under the same rules for its name. The README's
+# download button links to it. The zip stays, for Homebrew and for the links to it.
+RELEASE_DMG="$APP_NAME-macos-arm64.dmg"
 
 # The app version (CFBundleShortVersionString) in Resources/Info.plist at a commit, read through git, so it works on
 # Linux and for commits that are not checked out. Prints nothing if the commit or the key is missing.

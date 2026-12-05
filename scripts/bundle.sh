@@ -6,7 +6,8 @@
 #                checkout and REPO_URL, and also writes dist/RadioType-unsigned.tar with its SHA-256.
 #                The sign job of the pipeline signs that app with the Developer ID (scripts/ci-sign.sh).
 #   --notarize   a whole release on your Mac: as --release, then signs with the Developer ID, notarizes
-#                and staples, and writes dist/RadioType-macos-arm64.zip, its SHA-256 and the cask.
+#                and staples, and writes dist/RadioType-macos-arm64.zip, the disk image
+#                dist/RadioType-macos-arm64.dmg, the SHA-256 of each and the cask.
 # Configuration (BUNDLE_ID, SIGN_IDENTITY, APPLE_TEAM_ID, NOTARY_PROFILE, REPO_URL) lives in scripts/config.sh.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,7 +66,7 @@ check_whisper_pin   # also for the licence below, which must be the one of the p
 swift build "${build_flags[@]}"
 
 APP="dist/$APP_NAME.app"
-rm -rf "$APP" "dist/$APP_NAME"*.zip "dist/$APP_NAME"*.zip.sha256
+rm -rf "$APP" "dist/$APP_NAME"*.zip "dist/$APP_NAME"*.zip.sha256 "dist/$APP_NAME"*.dmg "dist/$APP_NAME"*.dmg.sha256
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$(swift build "${build_flags[@]}" --show-bin-path)/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
