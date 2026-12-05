@@ -1,12 +1,27 @@
 // The About window: which build this is, where the latest release is, and which model file the app loads.
 //
-// The app never checks for updates. The links open in the browser; the app itself opens no connection.
+// The window also shows what the daily update check found (UpdateCheck.swift) and has the button that checks
+// at once. The links open in the browser; this file itself opens no connection.
 // bundle.sh writes the commit and the project address into Info.plist.
 
 import SwiftUI
 
 private struct AboutView: View {
+    @ObservedObject var updates: Updates
     let version: String, commit: String?, releases: URL?, copyright: String?
+
+    /// What the app connects to. A fact about this copy as it is set now, so it follows the switch of the check.
+    private var connections: String {
+        if !updates.canCheck {
+            return "It connects to the internet only when you click Download to get the speech model."
+        }
+        if updates.state.enabled {
+            return "It connects to the internet for two things: the speech model, when you click Download,\n"
+                + "and the number of the latest version, once a day."
+        }
+        return "It connects to the internet only when you click Download to get the speech model,\n"
+            + "or Check Now to get the number of the latest version."
+    }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -18,12 +33,21 @@ private struct AboutView: View {
                     .foregroundStyle(.secondary).textSelection(.enabled)
             }
             VStack(spacing: 6) {
-                Text("RadioType does not collect any data.\n"
-                     + "It connects to the internet only when you click Download to get the speech model.\n"
-                     + "It does not check for updates. To update it, download the new version.")
+                Text("RadioType does not collect any data.\n" + connections)
                     .multilineTextAlignment(.center)
+                if updates.canCheck, let running = updates.running {   // not in a build with no REPO_URL
+                    HStack(spacing: 8) {
+                        Text(About.updateStatus(updates.state, running: running,
+                                                lastAnswer: updates.state.lastAnswer.map(About.time)))
+                        Button("Check Now") { updates.checkNow() }.disabled(updates.state.checking)
+                    }
+                    .padding(.top, 4)
+                }
                 if let releases {   // not in a build with no REPO_URL
                     Button("See the latest release") { NSWorkspace.shared.open(releases) }.buttonStyle(.link)
+                }
+                if updates.available != nil, Settings.installedByHomebrew {   // the command that updates such a copy
+                    Text(verbatim: "brew upgrade radiotype").font(.callout.monospaced()).textSelection(.enabled)
                 }
             }
             Divider()
@@ -57,11 +81,19 @@ private struct AboutView: View {
 }
 
 @MainActor enum About {
-    private static let window = makeWindow(title: "", AboutView(
-        version: info("CFBundleShortVersionString") ?? "", commit: info("RTSourceCommit"),
-        releases: releasesPage(project: info("RTProjectURL")), copyright: info("NSHumanReadableCopyright")))
+    private static var window: NSWindow?
 
-    static func show() {
+    private static let timeFormat: DateFormatter = {
+        let format = DateFormatter()
+        (format.dateStyle, format.timeStyle, format.doesRelativeDateFormatting) = (.medium, .short, true)
+        return format
+    }()
+
+    static func show(updates: Updates) {
+        let window = window ?? makeWindow(title: "", AboutView(
+            updates: updates, version: info("CFBundleShortVersionString") ?? "", commit: info("RTSourceCommit"),
+            releases: releasesPage(project: info("RTProjectURL")), copyright: info("NSHumanReadableCopyright")))
+        self.window = window
         window.center()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -72,6 +104,20 @@ private struct AboutView: View {
     nonisolated static func versionLine(version: String, commit: String?) -> String {
         guard let commit else { return "Version \(version)" }
         return "Version \(version) (\(commit))"
+    }
+
+    /// A time as the window shows it, such as "Today at 22:53".
+    static func time(_ date: Date) -> String { timeFormat.string(from: date) }
+
+    /// The window's line about updates. `lastAnswer` is the time of the last answer, as text.
+    nonisolated static func updateStatus(_ state: UpdateState, running: Version, lastAnswer: String?) -> String {
+        if state.checking { return "Checking…" }
+        if let newer = state.newer(than: running) { return "Version \(newer) is available." }
+        if state.lastAttemptFailed {
+            return "The last check did not get an answer." + (lastAnswer.map { " Last answer: \($0)." } ?? "")
+        }
+        guard let lastAnswer else { return state.enabled ? "Not checked yet." : "The daily check is off." }
+        return "This is the latest version. Last checked: \(lastAnswer)." + (state.enabled ? "" : " The daily check is off.")
     }
 
     /// The latest-release page of a GitHub project. Only `https`, the host `github.com` and a plain
@@ -87,7 +133,7 @@ private struct AboutView: View {
     }
 
     /// A value from Info.plist. Empty, or missing as in `swift test`, is nil.
-    private static func info(_ key: String) -> String? {
+    nonisolated static func info(_ key: String) -> String? {
         guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String, !value.isEmpty else { return nil }
         return value
     }

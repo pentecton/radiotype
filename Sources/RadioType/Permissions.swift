@@ -81,15 +81,17 @@ func menuNeedsSetup(_ block: BlockReason?) -> Bool {
 /// not confirmed yet, so nothing shows; a tap ends it and wipes what was heard.
 enum Phase { case idle, armed, recording, transcribing }
 
-/// The menu bar icon, the same in every state: a five-bar voice waveform, 18 × 18 pt, 2 pt bars 6/10/14/10/6 pt
-/// tall. A template image, so macOS tints it like the other menu bar icons. The notch island shows what is happening.
-func menuBarIcon() -> NSImage {
+/// The menu bar icon: a five-bar voice waveform, 18 × 18 pt, 2 pt bars 6/10/14/10/6 pt tall. A template image, so
+/// macOS tints it like the other menu bar icons. The notch island shows what is happening. `dot` adds a 5 pt
+/// dot at the top right, in the same tint: the app knows of a newer version.
+func menuBarIcon(dot: Bool = false) -> NSImage {
     let image = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
         NSColor.black.setFill()
         for (x, height) in zip([2.0, 5, 8, 11, 14], [6.0, 10, 14, 10, 6]) {
             NSBezierPath(roundedRect: CGRect(x: x, y: 9 - height / 2, width: 2, height: height),
                          xRadius: 1, yRadius: 1).fill()
         }
+        if dot { NSBezierPath(ovalIn: CGRect(x: 13, y: 13, width: 5, height: 5)).fill() }
         return true
     }
     image.isTemplate = true

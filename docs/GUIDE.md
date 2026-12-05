@@ -47,6 +47,11 @@ window shows "Processor" with an Intel chip, RadioType does not run on it.
      download, and the line under the bar shows that address. The app checks the file against its pinned size and SHA-256
      before it moves the file into `~/Library/Application Support/RadioType/models/`.
 
+   Under the steps, the window has a checkbox "Updates". With it, the app
+   asks github.com once a day for the number of the latest version (see
+   [Updates](#updates)). The app does not check before you close this
+   window for the first time.
+
    The window comes back at launch while a step is missing. The first line
    of the menu says what is missing, and "Finish Setup…" under it opens the
    window. Once everything is ready, "Setup…" opens it.
@@ -89,17 +94,30 @@ you say it. It does not translate.
 
 ## Updates
 
-RadioType does not check for updates and does not update itself. To update
-it, download the new version.
+RadioType does not update itself. It tells you when a newer version exists.
+To update it, download the new version.
 
+- Once a day, the app asks github.com for the number of the latest version.
+  It does not download the update. GitHub sees your IP address and the time.
+  The request does not carry a cookie, the version of your copy or anything
+  that identifies your Mac.
+- When a newer version exists, the menu bar icon gets a small dot, and the
+  first line of the menu says "Version … is available". A click opens the
+  page of the latest release in your browser. The line stays until you
+  update.
+- To switch the check off, open Additional Options in the menu and click
+  "Check for Updates Daily". The setup window has the same switch.
 - In the menu, "About RadioType" shows the version and the commit of your
-  copy. Its link opens the page of the latest release in your browser. The app
-  itself does not open a connection.
+  copy, what the last check found and when. "Check Now" checks at once, also
+  with the daily check switched off. If a check does not get an answer, the
+  app shows that only here.
+- Version 1.0.0 does not contain this check.
 - The same window shows the name of the speech model and its SHA-256. A link
   opens the page of that file on Hugging Face, which shows the same SHA-256.
   The window also names the author, with a link to pentecton.com.
 - With Homebrew, `brew upgrade radiotype` installs a new release. Homebrew makes the
-  connection, not the app.
+  connection, not the app. The tap can be some hours behind a new release.
+  Until then, Homebrew says that the newest version is already installed.
 - For an email on each release, use "Watch", "Custom", "Releases" on the
   GitHub page of the project.
 
@@ -155,9 +173,9 @@ something Dictation does not give:
 
 - Open model and open inference code. The Whisper weights are published.
   whisper.cpp is one widely read codebase. The app pins the model file by SHA-256.
-- It does not use servers. Dictation has documented server cases (search fields,
-  unsupported languages, opt-in audio retention). The only connection of this
-  app is the model download that you start. The app never sends audio or text.
+- It does not send your speech to a server. Dictation has documented server cases (search fields,
+  unsupported languages, opt-in audio retention). This app connects only for
+  the model download that you start and for the number of its latest version. The app never sends audio or text.
 - It works where Dictation is not available, such as on Macs where a policy
   disables Siri and Dictation.
 - Hold to talk (or double-tap for hands-free), with one insertion for each

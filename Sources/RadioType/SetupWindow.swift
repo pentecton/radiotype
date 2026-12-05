@@ -7,12 +7,11 @@ import SwiftUI
     @Published var download = DownloadState.idle
 }
 
-/// One line of the setup window: a grey symbol of what the step is about, a title, a short explanation, and
-/// at the right either a button or, once the step is done, a green tick with `doneText`. The symbol never
-/// changes and is not a control: only the button looks like something to click.
-private struct Step: View {
-    let symbol: String, title: String, detail: String, done: Bool, doneText: String, button: String?
-    let action: () -> Void
+/// One line of the setup window: a grey symbol of what the line is about, a title, a short explanation, and a
+/// control at the right. The symbol never changes and is not a control: only `trailing` looks like something to click.
+private struct Row<Trailing: View>: View {
+    let symbol: String, title: String, detail: String
+    @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 12) {
@@ -22,9 +21,21 @@ private struct Step: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).bold()
-                Text(detail).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)   // takes the free width, so the button sits at the right edge
+            .frame(maxWidth: .infinity, alignment: .leading)   // takes the free width, so the control sits at the right edge
+            trailing()
+        }
+    }
+}
+
+/// A step of the setup: at the right either a button or, once the step is done, a green tick with `doneText`.
+private struct Step: View {
+    let symbol: String, title: String, detail: String, done: Bool, doneText: String, button: String?
+    let action: () -> Void
+
+    var body: some View {
+        Row(symbol: symbol, title: title, detail: detail) {
             if done {
                 Label(doneText, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else if let button {
@@ -36,6 +47,7 @@ private struct Step: View {
 
 private struct SetupView: View {
     @ObservedObject var state: SetupState
+    @ObservedObject var updates: Updates
     let modelPressed: () -> Void, done: () -> Void
 
     private var megabytes: String { "\(Settings.model.size / 1_000_000) MB, runs on this Mac." }
@@ -93,6 +105,14 @@ private struct SetupView: View {
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     .padding(.leading, 36)   // under the row's text
                 }
+                if updates.canCheck {   // not a step: it has no "done", and Done does not wait for it
+                    Row(symbol: "arrow.triangle.2.circlepath", title: "Updates",
+                        detail: "Once a day, ask github.com for the latest version number.") {
+                        Toggle("Check for updates once a day",
+                               isOn: Binding(get: { updates.state.enabled }, set: { updates.setEnabled($0) }))
+                            .toggleStyle(.checkbox).labelsHidden()
+                    }
+                }
                 Divider()
                 HStack(spacing: 8) {
                     Image(systemName: Settings.triggerKey.symbol)   // a small keyboard key with the trigger's symbol
@@ -114,19 +134,34 @@ private struct SetupView: View {
 }
 
 /// The first-run window: Microphone, Accessibility and the speech model, each ticked off as soon as it is
-/// done. Main thread only. Closing it only hides it; the menu's "Setup…" shows it again.
-@MainActor final class SetupWindow {
+/// done, and the switch of the daily update check. Main thread only. Closing it only hides it; the menu's
+/// "Setup…" shows it again.
+@MainActor final class SetupWindow: NSObject, NSWindowDelegate {
     var onDownload: (() -> Void)?
     var onCancelDownload: (() -> Void)?
+    var onClose: (() -> Void)?   // each time the window closes, by Done or by its close button
 
     private let state = SetupState()
-    private lazy var window: NSWindow = makeWindow(title: "RadioType", SetupView(
-        state: state,
-        modelPressed: { [weak self] in
-            guard let self else { return }
-            if case .downloading = self.state.download { self.onCancelDownload?() } else { self.onDownload?() }
-        },
-        done: { [weak self] in self?.window.close() }))
+    private let updates: Updates
+    private lazy var window: NSWindow = {
+        let window = makeWindow(title: "RadioType", SetupView(
+            state: state, updates: updates,
+            modelPressed: { [weak self] in
+                guard let self else { return }
+                if case .downloading = self.state.download { self.onCancelDownload?() } else { self.onDownload?() }
+            },
+            done: { [weak self] in self?.window.close() }))
+        window.delegate = self
+        return window
+    }()
+
+    init(updates: Updates) {
+        self.updates = updates
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
+    }
 
     func show() {
         window.level = .floating   // stays above System Settings while the user switches the permissions on

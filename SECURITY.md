@@ -28,6 +28,9 @@ This file tells you three things:
   unknown files out.
 - Hugging Face, only to serve the model when you click Download. A changed or
   truncated file fails the checks. The app does not install that file.
+- GitHub, for the number of the latest version (see "The two connections"
+  below). A false answer can show or hide the line "is available" in the
+  menu. It cannot make the app download or run anything.
 - The release pipeline and the signer of a release. GitHub Actions builds,
   signs and publishes each release (see "The release pipeline" below). The
   Developer ID signature and the notarization tell you who signed the zip.
@@ -90,18 +93,56 @@ This file tells you three things:
   leaves the window titles out of that list, and the app never asks for
   Screen Recording.
 
-## The model download
+## The two connections
 
-Only the Download button in the setup window uses the network. The app does
-not connect to the internet until you click that button. The app does not
-fetch any other file. It does not check for updates. It does not send reports.
+The app connects to the internet for two things:
+
+1. The speech model, when you click Download in the setup window.
+2. The number of the latest version, once a day (the update check).
+
+The app does not fetch any other file. It does not download or install an
+update. It does not send reports.
+
+### The update check
+
+- The setup window shows the switch of the check. The app does not check by
+  itself until that window has been closed once. The same switch is in the
+  menu, under Additional Options: "Check for Updates Daily".
+- The request asks for the headers of
+  `https://github.com/<owner>/<name>/releases/latest`, with the method `HEAD`.
+  The app makes that address from the project address in `Info.plist`, as it
+  does for the link in the About window.
+- The request does not carry a cookie, the version of the app or of macOS, or
+  anything that identifies the Mac. It uses the same session settings as the
+  model download: the session does not store cookies, a cache or
+  credentials, and it sends the headers `User-Agent: Mozilla/5.0` and
+  `Accept-Language: en`. GitHub sees
+  the IP address, the time and the project path.
+- GitHub answers with a redirect to the page of the newest tag. The app does
+  not follow it. It reads one header, `Location`. The answer counts only if
+  its status is `302` and the address is exactly the project address,
+  `/releases/tag/v` and a version of three numbers. The app does not read a
+  body.
+- A higher version than its own makes the app show a line in the menu and a
+  dot on the menu bar icon. A click opens the page of the latest release in
+  your browser. That address is the fixed one, not one from the answer.
+- A check that fails stays silent. The About window shows when the app last
+  got an answer. "Check Now" in that window checks at once.
+- The app stores five values in its preferences: the switch, that the setup
+  window showed it, the times of the last attempt and the last answer, and
+  the latest version number.
+- The redirect is not a documented API of GitHub. A test asks GitHub in CI
+  and in the build job of every release, and the last step of a release
+  checks that the redirect names the new tag.
+
+### Links and the model download
 
 Every link in the app is written out in full in `Settings.swift`. The app
 does not build a link from parts, with one exception: the page of the latest
-release, below.
+release, below. The update check asks for that same address.
 
 The About window holds three links. Your browser opens a page when you click
-its link. The app itself does not open a connection.
+its link. For these links, the app itself does not open a connection.
 
 - The website of the author, `https://pentecton.com`.
 - The page of the latest release. `bundle.sh` writes the project address
@@ -154,14 +195,20 @@ push, and in the build job of a release, where a failure stops the upload. It
 fails on any of the items below. [docs/AUDIT.md](docs/AUDIT.md) lists them
 in full.
 
-- `URLSession` or `URLRequest` outside `ModelDownload.swift`.
+- `URLSession` or `URLRequest` outside `ModelDownload.swift` and
+  `UpdateCheck.swift`.
+- In `UpdateCheck.swift`, the names of the usual ways to get more than the
+  headers: a download or upload task, a call, a delegate or a closure that
+  receives the body of an answer, a request body, a second request method
+  next to the one `HEAD`, a second session, or session settings other than
+  those of the model download.
 - An `https://` string, a `URL(string:)` or a `Model(` in any file other than
   `Settings.swift`. Thus the downloader can fetch only the model that
   `Settings.swift` names.
 - In `Settings.swift`, any `https://` address other than these three: the
   model file and its page, at a pinned commit of the whisper.cpp repository on
   Hugging Face, and the website of the author, `https://pentecton.com`.
-- In every file, `ModelDownload.swift` included:
+- In every file, `ModelDownload.swift` and `UpdateCheck.swift` included:
   - Other network APIs: `NSURLConnection`, `NWConnection`, sockets, streams,
     `Data(contentsOf:)` and `String(contentsOf:)`. The last two accept web
     URLs.
@@ -194,7 +241,7 @@ in full.
 - A `Package.resolved` file.
 - A `Sources/CWhisper/shim.h` whose content is anything other than
   `#include <whisper.h>`.
-- A Swift source that the test does not name (it names all fourteen), two
+- A Swift source that the test does not name (it names all fifteen), two
   sources with one name, or a symbolic link among them.
 
 `bundle.sh` and `build-whisper.sh` stop the build if `Vendor/whisper.cpp` is
@@ -202,7 +249,8 @@ missing, at another commit or with local changes.
 
 You can check these other properties by reading the code:
 
-- The app's code writes six `UserDefaults` keys (trigger key, language,
+- The app's code writes eleven `UserDefaults` keys: the five values of the
+  update check (see "The update check" above) and six more (trigger key, language,
   double-tap for hands-free, press Return after typing, sound while dictating,
   and the sound change in force during a dictation, so the next launch can undo
   it after a crash) and one file. The file is the downloaded model. The app moves it into

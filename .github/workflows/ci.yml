@@ -43,6 +43,8 @@ jobs:
         run: scripts/build-whisper.sh
       # The tests need the small model. The app's own downloader fetches it and checks its SHA-256.
       - run: RT_DOWNLOAD=install swift test --arch arm64 --filter ModelDownloadTests.testDownloadsAndVerifies
+      # The app's update check, against GitHub itself: the redirect that it reads is not a documented API.
+      - run: RT_UPDATE_CHECK=1 swift test --arch arm64 --filter UpdateCheckTests.testAsksGitHub
       - run: swift test --arch arm64
       # The build of a release, without the signature: what the build job of release.yml runs.
       - run: REPO_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" scripts/bundle.sh --release

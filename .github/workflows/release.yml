@@ -67,6 +67,8 @@ jobs:
       # A release that fails one test is not uploaded.
       # The tests need the small model. The app's own downloader fetches it and checks its SHA-256.
       - run: RT_DOWNLOAD=install swift test --arch arm64 --filter ModelDownloadTests.testDownloadsAndVerifies
+      # The app's update check, against GitHub itself: the redirect that it reads is not a documented API.
+      - run: RT_UPDATE_CHECK=1 swift test --arch arm64 --filter UpdateCheckTests.testAsksGitHub
       - run: swift test --arch arm64
       - id: digest
         run: |
@@ -255,6 +257,37 @@ jobs:
               "${previous#v}" "$GITHUB_SERVER_URL" "$GH_REPO" "$previous" "$GITHUB_REF_NAME"
           } > changes.md
           cat changes.md
+      # The first part of the notes, written by hand: release-notes/<version>.md at the commit of the tag.
+      # A release without that file gets the notes without it. This job has no checkout, so it reads the
+      # folder and the file through GitHub's API, at the commit of this run and never at a branch.
+      # The text is the owner's, from the same signed tag as the code, so it is shown as written. (The
+      # subjects of commits, above, stay shown as code.) A file that is empty, too large, not UTF-8 or
+      # that holds a control character stops the release before anything is public.
+      - name: Read the hand-written notes
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          : > lead.md
+          file="${GITHUB_REF_NAME#v}.md"
+          # A failed request stops the step: the folder exists in every commit that has this workflow.
+          names="$(gh api "repos/$GH_REPO/contents/release-notes?ref=$GITHUB_SHA" \
+            --jq '.[] | select(.type == "file") | .name')"
+          if ! grep -qxF -- "$file" <<<"$names"; then
+            echo "No release-notes/$file at $GITHUB_SHA: the notes start with the SHA-256."
+            exit 0
+          fi
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GH_REPO/contents/release-notes/$file?ref=$GITHUB_SHA" > lead.md
+          refuse() { echo "error: release-notes/$file $1. Nothing was published." >&2; exit 1; }
+          size="$(wc -c < lead.md)"
+          (( size > 0 )) || refuse "is empty"
+          (( size <= 4000 )) || refuse "has $size bytes, more than 4,000"
+          iconv -f UTF-8 -t UTF-8 lead.md > /dev/null 2>&1 || refuse "is not UTF-8 text"
+          # Every control character but the line feed and the tab (so also no carriage return and no escape).
+          if LC_ALL=C grep -q $'[\x01-\x08\x0b-\x1f\x7f]' lead.md || [[ "$(tr -d '\0' < lead.md | wc -c)" != "$size" ]]; then
+            refuse "holds a control character"
+          fi
+          cat lead.md
       # A published immutable release takes no more files. So: a draft with every file, a check of
       # that draft, and only then public. Every release is handled by its number, never by its tag,
       # so a draft that an earlier run left cannot be the one that becomes public.
@@ -280,6 +313,7 @@ jobs:
             gh api -X DELETE "repos/$GH_REPO/releases/$id"   # a draft that an earlier, failed run left
           done <<<"$existing"
           {
+            if [[ -s lead.md ]]; then cat lead.md; printf '\n\n'; fi   # the hand-written part, if this release has one
             printf 'For Macs with Apple Silicon (M1 or later).\n\n'
             printf 'SHA-256 of `%s`: `%s`\n\n' "$ZIP" "$SHA256"
             printf 'Check the download before you open it (see "Check a release" in the README):\n\n'
@@ -348,3 +382,21 @@ jobs:
             exit 1
           fi
           gh release verify-asset "$GITHUB_REF_NAME" "release/$ZIP"
+      # The update check of the app asks releases/latest and reads the tag from the redirect (UpdateCheck.swift).
+      # So the installed copies learn about this release only when GitHub names it there. Same headers as the app.
+      - name: Check that installed copies can see this release
+        run: |
+          expected="$GITHUB_SERVER_URL/$GH_REPO/releases/tag/$GITHUB_REF_NAME"
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            answer="$(curl -sS -o /dev/null --max-time 20 -I -A 'Mozilla/5.0' -H 'Accept-Language: en' \
+              -w '%{http_code} %{redirect_url}' "$GITHUB_SERVER_URL/$GH_REPO/releases/latest" || true)"
+            if [[ "$answer" == "302 $expected" ]]; then
+              echo "releases/latest names $GITHUB_REF_NAME."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "error: the release is public, but the update check of the app will not see it." >&2
+          echo "releases/latest answered: '$answer', expected: '302 $expected'." >&2
+          echo "Do NOT delete the release. Installed copies show this version only when GitHub names it as the latest." >&2
+          exit 1

@@ -1,7 +1,8 @@
 import Foundation
 
-// The only file allowed to use the network (SourcePolicyTests enforces it). It downloads one pinned
-// model file (its address is in Settings.swift), only when the user clicks Download, and nothing else.
+// The model download. This file and UpdateCheck.swift are the only ones allowed to use the network
+// (SourcePolicyTests enforces it). This one downloads one pinned model file (its address is in
+// Settings.swift), only when the user clicks Download, and nothing else.
 
 /// Hugging Face answers with a redirect to its download servers (such as us.aws.cdn.hf.co). The download
 /// follows only HTTPS addresses on huggingface.co, hf.co subdomains or huggingface.co subdomains,

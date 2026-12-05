@@ -23,9 +23,9 @@
   <img src="docs/images/badges/macos.svg" alt="macOS 15+">
   <img src="docs/images/badges/apple-silicon.svg" alt="Apple Silicon: M1+ only">
   <img src="docs/images/badges/swift.svg" alt="Swift 5.9">
-  <img src="docs/images/badges/network.svg" alt="Network: model download only">
+  <img src="docs/images/badges/network.svg" alt="Network: model download, version check">
   <img src="docs/images/badges/dependencies.svg" alt="Dependencies: 1 pinned">
-  <img src="docs/images/badges/source.svg" alt="Source: 14 Swift files">
+  <img src="docs/images/badges/source.svg" alt="Source: 15 Swift files">
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ RadioType does only dictation, and it does it on your Mac.
 
 - **Your voice stays on your Mac.** [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
   turns speech into text on your Mac.
-- **Small enough to read.** About 2,000 lines of code in fourteen Swift files,
+- **Small enough to read.** About 2,400 lines of code in fifteen Swift files,
   and one pinned dependency.
 - **Tests enforce the rules.** In the table below, "the source check" is a test.
   It fails the build if the source breaks that rule.
@@ -66,9 +66,9 @@ RadioType does only dictation, and it does it on your Mac.
 
 | RadioType… | How you know |
 |---|---|
-| **Does not upload** your voice or text | One file holds all the network code. It can fetch only the pinned speech model. It connects only when you click Download. |
+| **Does not upload** your voice or text | Two files hold all the network code. One can fetch only the pinned speech model, when you click Download. The other reads only the number of the latest version. |
 | **Does not send** telemetry, analytics or crash reports | The app does not contain code for them. |
-| **Does not check** for updates | The app does not contain update code. To update it, download the new version. |
+| **Does not update** itself | The app does not download software. Once a day it asks github.com for the number of the latest version and shows it. You can switch this off. |
 | **Does not need** an account or the cloud | One model file does all the work. The app checks its SHA-256 at every launch. |
 | **Does not write** recordings to disk | Audio and text stay in memory. The app overwrites its recording with zeros after use. The source check bans file writes. |
 | **Does not keep** a history or logs | The app does not store transcripts. A normal build does not contain logging code. |
@@ -180,6 +180,8 @@ At the first launch, a setup window asks for three things:
 3. **The speech model** (574 MB). The app downloads the file and checks it
    against its pinned SHA-256.
 
+The window also holds the switch of the daily update check.
+
 ## Use
 
 | To… | Do this |
@@ -214,7 +216,7 @@ builds, signing and the tests.
 
 ## Audit it in 30 minutes
 
-1. Read the fourteen files in `Sources/RadioType/`.
+1. Read the fifteen files in `Sources/RadioType/`.
    [docs/AUDIT.md](docs/AUDIT.md#how-to-audit-this-in-30-minutes) gives the
    order and one line for each file.
 2. Read `Tests/RadioTypeTests/SourcePolicyTests.swift`, which enforces the rules.
@@ -225,7 +227,7 @@ builds, signing and the tests.
 | | Built-in Dictation | RadioType |
 |---|---|---|
 | Speech model and code | Apple's, not published | Published, pinned by SHA-256 |
-| Server use | In documented cases | Only the model download that you start |
+| Server use | In documented cases | The model download that you start, and one request a day for the latest version number |
 | Accessibility grant | Not needed | Needed |
 | Text appears | While you speak | After you stop |
 
