@@ -22,9 +22,12 @@ This file tells you three things:
   script and the compiler. zizmor (`scripts/zizmor.sh`) keeps caches out of
   `release.yml`.
 
-  whisper.cpp is C and C++ code. The Swift checks below do not cover it.
-- The model file, with a pinned size and SHA-256 (see below). whisper.cpp
-  parses the file, so a malformed file is an attack surface. The checks keep
+  whisper.cpp is C and C++ code. The Swift checks below do not cover it. Since
+  version 1.2.0 the app also runs `src/parakeet.cpp` from the same pinned
+  whisper.cpp, for the Parakeet model.
+- The model file, with a pinned size and SHA-256 (see below). The app knows two
+  model files, Parakeet and Whisper, and keeps only the one in use. whisper.cpp
+  (or parakeet.cpp, for Parakeet) parses the file, so a malformed file is an attack surface. The checks keep
   unknown files out.
 - Hugging Face, only to serve the model when you click Download. A changed or
   truncated file fails the checks. The app does not install that file.
@@ -55,7 +58,7 @@ This file tells you three things:
   what it heard with zeros and does not transcribe it. macOS shows its
   microphone indicator for that moment.
 
-  A long dictation goes to Whisper in parts of about 5 minutes, and the
+  A long dictation goes to the speech model in parts of about 5 minutes, and the
   microphone stays open between the parts. A dictation ends by itself when a
   part does not contain speech, when the app cannot type a part (for example
   in a password field), or after about 60 minutes. In the first two cases, the
@@ -97,7 +100,7 @@ This file tells you three things:
 
 The app connects to the internet for two things:
 
-1. The speech model, when you click Download in the setup window.
+1. A speech model, when you click Download in the setup window.
 2. The number of the latest version, once a day (the update check).
 
 The app does not fetch any other file. It does not download or install an
@@ -149,7 +152,7 @@ its link. For these links, the app itself does not open a connection.
   into `Info.plist`, and the signature of the app covers that file. The app
   makes a link only from an address of the form
   `https://github.com/<owner>/<name>`.
-- The page of the model file on Hugging Face, at the pinned commit. The page
+- The page of the model file in use on Hugging Face, at the pinned commit. The page
   shows the SHA-256 of the file. The About window shows the SHA-256 that the
   app pins. A test checks that this page and the download address name the
   same file at the same commit.
@@ -157,8 +160,11 @@ its link. For these links, the app itself does not open a connection.
 While a download runs, the setup window shows the download address under the
 progress bar.
 
-- Address: `https://huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-large-v3-turbo-q5_0.bin`.
-  `Settings.swift` holds the full address, with the repository commit.
+- Addresses:
+  - Parakeet: `https://huggingface.co/ggml-org/parakeet-GGUF/resolve/<commit>/ggml-parakeet-tdt-0.6b-v3-q8_0.bin`.
+  - Whisper: `https://huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-large-v3-turbo-q5_0.bin`.
+
+  `Settings.swift` holds the full addresses, with the repository commits.
 - Hugging Face answers with a redirect to its download servers. The app
   follows a redirect only if the new address meets all of these conditions:
   - It uses HTTPS.
@@ -203,11 +209,11 @@ in full.
   next to the one `HEAD`, a second session, or session settings other than
   those of the model download.
 - An `https://` string, a `URL(string:)` or a `Model(` in any file other than
-  `Settings.swift`. Thus the downloader can fetch only the model that
+  `Settings.swift`. Thus the downloader can fetch only the two models that
   `Settings.swift` names.
-- In `Settings.swift`, any `https://` address other than these three: the
-  model file and its page, at a pinned commit of the whisper.cpp repository on
-  Hugging Face, and the website of the author, `https://pentecton.com`.
+- In `Settings.swift`, any `https://` address other than these five: the file
+  and the page of each model, at a pinned commit of its repository on Hugging
+  Face, and the website of the author, `https://pentecton.com`.
 - In every file, `ModelDownload.swift` and `UpdateCheck.swift` included:
   - Other network APIs: `NSURLConnection`, `NWConnection`, sockets, streams,
     `Data(contentsOf:)` and `String(contentsOf:)`. The last two accept web
@@ -240,8 +246,8 @@ in full.
 - A package dependency in `Package.swift`.
 - A `Package.resolved` file.
 - A `Sources/CWhisper/shim.h` whose content is anything other than
-  `#include <whisper.h>`.
-- A Swift source that the test does not name (it names all fifteen), two
+  `#include <whisper.h>` and `#include <parakeet.h>`.
+- A Swift source that the test does not name (it names all sixteen), two
   sources with one name, or a symbolic link among them.
 
 `bundle.sh` and `build-whisper.sh` stop the build if `Vendor/whisper.cpp` is
@@ -285,8 +291,8 @@ You can check these other properties by reading the code:
   logs when the microphone starts and stops, as it does for every app.
 - At every launch, the app reads the model file into memory once, in 8 MB
   chunks. The app stops the read as soon as the file is longer than its pinned
-  size. The app hashes those bytes. On a match, whisper.cpp parses the same
-  bytes. The app never opens the file a second time. So if someone swaps the
+  size. The app hashes those bytes. On a match, whisper.cpp (or parakeet.cpp)
+  parses the same bytes. The app never opens the file a second time. So if someone swaps the
   file after the check, the app does not read bytes from the new file.
 - At launch, the app removes these variables from its environment:
   - Every variable whose name starts with `GGML_` or `ANEFORGE_`.
@@ -473,13 +479,14 @@ codesign -dvv RadioType.app                                            # the sig
   `shasum -a 256 -c RadioType-macos-arm64.zip.sha256`. This check tells you that the
   download is complete. It does not tell you who made the file.
 
-The pinned model hash:
+The pinned model hashes:
 
 ```
-ggml-large-v3-turbo-q5_0.bin  394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
+ggml-parakeet-tdt-0.6b-v3-q8_0.bin  4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
+ggml-large-v3-turbo-q5_0.bin        394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
 ```
 
-It appears in `Sources/RadioType/Settings.swift`. The app does not load
+They appear in `Sources/RadioType/Settings.swift`. The app does not load
 another model file. The tests pin a second, smaller model in
 `Tests/RadioTypeTests/WhisperTests.swift`. The app never loads that model.
 Check an installed file yourself:
@@ -488,8 +495,9 @@ Check an installed file yourself:
 shasum -a 256 ~/Library/Application\ Support/RadioType/models/*.bin
 ```
 
-`Settings.swift` pins the download to commit
-`5359861c739e955e79d9a303bcbc70fb988958b1` of the Hugging Face repository.
+`Settings.swift` pins the downloads to commit
+`35156454d1a39de06863303dd209fd2bed6ee079` of `ggml-org/parakeet-GGUF` and commit
+`5359861c739e955e79d9a303bcbc70fb988958b1` of `ggerganov/whisper.cpp` on Hugging Face.
 
 The whisper.cpp commit:
 

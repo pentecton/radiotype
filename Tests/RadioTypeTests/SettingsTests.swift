@@ -25,11 +25,76 @@ final class SettingsTests: XCTestCase {
         }
     }
 
-    /// The commit and file name are pinned in ModelDownloadTests, through the download address.
+    /// The commits are pinned in ModelDownloadTests, through the download addresses.
     func testModelTableMatchesPins() {
-        XCTAssertEqual(Settings.model.size, 574_041_195)
-        XCTAssertEqual(Settings.model.sha256, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2")
-        XCTAssertTrue(Settings.modelFile.path.hasSuffix("/Library/Application Support/RadioType/models/" + Settings.model.file))
+        let parakeet = Settings.parakeet, whisper = Settings.whisper
+        XCTAssertEqual(Settings.models.map(\.engine), [.parakeet, .whisper])   // the order of the menu and the setup
+        XCTAssertEqual(Settings.model(.parakeet).file, parakeet.file)
+        XCTAssertEqual(Settings.model(.whisper).file, whisper.file)
+        XCTAssertEqual(Engine.parakeet.other, .whisper)
+        XCTAssertEqual(Engine.whisper.other, .parakeet)
+
+        XCTAssertEqual(parakeet.engine, .parakeet)
+        XCTAssertEqual(parakeet.file, "ggml-parakeet-tdt-0.6b-v3-q8_0.bin")
+        XCTAssertEqual(parakeet.size, 668_757_119)
+        XCTAssertEqual(parakeet.sha256, "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e")
+        XCTAssertEqual(parakeet.name, "Parakeet")
+        XCTAssertEqual(parakeet.summary, "faster, 25 European languages")
+        XCTAssertEqual(parakeet.credit, "Parakeet TDT 0.6B v3 by NVIDIA, CC-BY-4.0")
+
+        XCTAssertEqual(whisper.engine, .whisper)
+        XCTAssertEqual(whisper.file, "ggml-large-v3-turbo-q5_0.bin")
+        XCTAssertEqual(whisper.size, 574_041_195)
+        XCTAssertEqual(whisper.sha256, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2")
+        XCTAssertEqual(whisper.name, "Whisper")
+        XCTAssertEqual(whisper.summary, "slower, 99 languages")
+        XCTAssertEqual(whisper.credit, "Whisper large-v3-turbo by OpenAI, MIT")
+
+        for model in Settings.models {
+            XCTAssertTrue(Settings.file(model).path.hasSuffix("/Library/Application Support/RadioType/models/" + model.file))
+        }
+    }
+
+    /// The choice is stored by name; anything else reads back as "not chosen yet".
+    func testChosenEngineRoundTrip() {
+        let defaults = UserDefaults.standard
+        let saved = (defaults.object(forKey: "speechModel"), defaults.object(forKey: "parakeetOffered"))
+        defer {
+            defaults.set(saved.0, forKey: "speechModel")
+            defaults.set(saved.1, forKey: "parakeetOffered")
+        }
+        defaults.removeObject(forKey: "speechModel")
+        defaults.removeObject(forKey: "parakeetOffered")
+        XCTAssertNil(Settings.chosenEngine)
+        XCTAssertFalse(Settings.parakeetOffered)
+
+        Settings.chosenEngine = .whisper
+        Settings.parakeetOffered = true
+        XCTAssertEqual(defaults.string(forKey: "speechModel"), "whisper")
+        XCTAssertEqual(Settings.chosenEngine, .whisper)
+        XCTAssertTrue(Settings.parakeetOffered)
+
+        defaults.set("bogus", forKey: "speechModel")
+        XCTAssertNil(Settings.chosenEngine)
+    }
+
+    /// A fresh install gets Parakeet. A copy that had Whisper before this version keeps it and sees the offer once,
+    /// unless its spoken language is one that Parakeet does not know.
+    func testUpgradeChoice() {
+        func choice(_ chosen: Engine?, _ whisperOnDisk: Bool, _ language: String, _ offered: Bool) -> [String] {
+            let result = upgradeChoice(chosen: chosen, whisperOnDisk: whisperOnDisk, language: language, offered: offered)
+            return [result.engine.rawValue, "\(result.offer)"]
+        }
+        XCTAssertEqual(choice(nil, false, "auto", false), ["parakeet", "false"])
+        XCTAssertEqual(choice(nil, true, "pl", false), ["whisper", "true"])
+        XCTAssertEqual(choice(nil, true, "auto", false), ["whisper", "true"])
+        XCTAssertEqual(choice(nil, true, "auto", true), ["whisper", "false"])
+        for language in ["ja", "ko", "zh"] {
+            XCTAssertEqual(choice(nil, true, language, false), ["whisper", "false"], language)
+        }
+        XCTAssertEqual(choice(.whisper, true, "pl", false), ["whisper", "false"])
+        XCTAssertEqual(choice(.parakeet, false, "ja", false), ["parakeet", "false"])
+        XCTAssertEqual(Settings.parakeetUnsupported, ["ja", "ko", "zh"])
     }
 
     func testDefaultsAndRoundTrip() {

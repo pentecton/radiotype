@@ -57,7 +57,7 @@ RadioType does only dictation, and it does it on your Mac.
 
 - **Your voice stays on your Mac.** [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
   turns speech into text on your Mac.
-- **Small enough to read.** About 2,400 lines of code in fifteen Swift files,
+- **Small enough to read.** About 2,600 lines of code in sixteen Swift files,
   and one pinned dependency.
 - **Tests enforce the rules.** In the table below, "the source check" is a test.
   It fails the build if the source breaks that rule.
@@ -66,7 +66,7 @@ RadioType does only dictation, and it does it on your Mac.
 
 | RadioType… | How you know |
 |---|---|
-| **Does not upload** your voice or text | Two files hold all the network code. One can fetch only the pinned speech model, when you click Download. The other reads only the number of the latest version. |
+| **Does not upload** your voice or text | Two files hold all the network code. One can fetch only the two pinned speech models, each when you click Download. The other reads only the number of the latest version. |
 | **Does not send** telemetry, analytics or crash reports | The app does not contain code for them. |
 | **Does not update** itself | The app does not download software. Once a day it asks github.com for the number of the latest version and shows it. You can switch this off. |
 | **Does not need** an account or the cloud | One model file does all the work. The app checks its SHA-256 at every launch. |
@@ -177,8 +177,10 @@ At the first launch, a setup window asks for three things:
 2. **Accessibility** access. The app needs it to see the trigger key and to
    type the text. macOS 27 names it "Device Control and Data Access", and
    macOS 27.3 names it "System & App Protection Override".
-3. **The speech model** (574 MB). The app downloads the file and checks it
-   against its pinned SHA-256.
+3. **The speech model.** Parakeet (668 MB, faster, 25 European languages) is
+   selected. Whisper (574 MB, slower, 99 languages) is the other choice. The app
+   downloads the file and checks it against its pinned SHA-256. You can switch
+   later under Speech Model in the menu.
 
 The window also holds the switch of the daily update check.
 
@@ -216,7 +218,7 @@ builds, signing and the tests.
 
 ## Audit it in 30 minutes
 
-1. Read the fifteen files in `Sources/RadioType/`.
+1. Read the sixteen files in `Sources/RadioType/`.
    [docs/AUDIT.md](docs/AUDIT.md#how-to-audit-this-in-30-minutes) gives the
    order and one line for each file.
 2. Read `Tests/RadioTypeTests/SourcePolicyTests.swift`, which enforces the rules.
@@ -255,5 +257,8 @@ See [LICENSE](LICENSE) and [NOTICE](NOTICE). In short:
 - The licence does not give you the right to use the name RadioType or its icon for a changed version.
 
 whisper.cpp is built into the app. It is under the MIT licence
-(`Vendor/whisper.cpp/LICENSE`). The app holds both licence texts and the
-NOTICE in `RadioType.app/Contents/Resources/`.
+(`Vendor/whisper.cpp/LICENSE`). The app holds its own licence text, that of
+whisper.cpp and the NOTICE in `RadioType.app/Contents/Resources/`.
+
+The app does not include a speech model. It downloads the one you choose:
+Parakeet TDT 0.6B v3 by NVIDIA (CC-BY-4.0) or Whisper large-v3-turbo by OpenAI (MIT).

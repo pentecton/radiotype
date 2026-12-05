@@ -50,7 +50,7 @@ final class PermissionsTests: XCTestCase {
     func testMenuStatusSymbols() {
         XCTAssertEqual(menuStatusSymbol(nil, download: .idle).color, .systemGreen)
         XCTAssertEqual(menuStatusSymbol(.loadingModel, download: .idle).color, .secondaryLabelColor)
-        XCTAssertEqual(menuStatusSymbol(.noModel, download: .downloading(received: 1)).color, .secondaryLabelColor)
+        XCTAssertEqual(menuStatusSymbol(.noModel, download: .downloading(received: 1, total: 2)).color, .secondaryLabelColor)
         for block: BlockReason in [.needsAccessibility, .needsMicrophone, .noModel, .modelFailedCheck, .modelLoadFailed] {
             XCTAssertEqual(menuStatusSymbol(block, download: .idle).color, .systemOrange, "\(block)")
             XCTAssertTrue(menuNeedsSetup(block), "\(block)")
@@ -58,14 +58,26 @@ final class PermissionsTests: XCTestCase {
         XCTAssertFalse(menuNeedsSetup(nil))
         XCTAssertFalse(menuNeedsSetup(.loadingModel))
         for (block, download) in [(nil, .idle), (.loadingModel, .idle), (.noModel, .idle),
-                                  (.noModel, .downloading(received: 1))] as [(BlockReason?, DownloadState)] {
+                                  (.noModel, .downloading(received: 1, total: 2))] as [(BlockReason?, DownloadState)] {
             let name = menuStatusSymbol(block, download: download).name
             XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
         }
     }
 
+    /// The Speech Model menu: name, summary and size, as the setup window shows them.
+    func testModelChoiceTitles() {
+        XCTAssertEqual(modelChoiceTitle(Settings.parakeet), "Parakeet (faster, 25 European languages, 668 MB)")
+        XCTAssertEqual(modelChoiceTitle(Settings.whisper), "Whisper (slower, 99 languages, 574 MB)")
+    }
+
+    /// Parakeet detects the language itself, so the menu says so instead of offering a choice it would ignore.
+    func testSpokenLanguageTitle() {
+        XCTAssertEqual(spokenLanguageTitle(engine: .parakeet), "Spoken Language: Detected by the model")
+        XCTAssertEqual(spokenLanguageTitle(engine: .whisper), "Spoken Language")
+    }
+
     func testModelStatusText() {
-        XCTAssertEqual(modelStatusText(.missing, .downloading(received: 312_000_000)), "Downloading model… 312 of 574 MB")
+        XCTAssertEqual(modelStatusText(.missing, .downloading(received: 312_000_000, total: 574_041_195)), "Downloading model… 312 of 574 MB")
         XCTAssertEqual(modelStatusText(.verifying(0.29), .idle), "Verifying model… 29 %")   // 28.999…
         XCTAssertEqual(modelStatusText(.loading, .idle), "Loading model…")
         XCTAssertEqual(modelStatusText(.ready, .idle), "Model ready")

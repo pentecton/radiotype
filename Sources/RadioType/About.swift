@@ -9,6 +9,7 @@ import SwiftUI
 private struct AboutView: View {
     @ObservedObject var updates: Updates
     let version: String, commit: String?, releases: URL?, copyright: String?
+    let model: Model   // the model that runs, or the chosen one before any runs
 
     /// What the app connects to. A fact about this copy as it is set now, so it follows the switch of the check.
     private var connections: String {
@@ -56,16 +57,20 @@ private struct AboutView: View {
                     Text("Author").foregroundStyle(.secondary)
                     Button("pentecton.com") { NSWorkspace.shared.open(Settings.authorPage) }.buttonStyle(.link)
                 }
-                GridRow {   // the one model file the app loads; its page on Hugging Face shows the same SHA-256
+                GridRow {   // the model file the app loads; its page on Hugging Face shows the same SHA-256
                     Text("Speech model").foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Button(Settings.model.file) { NSWorkspace.shared.open(Settings.model.page) }.buttonStyle(.link)
-                        Text("(\(Settings.model.size / 1_000_000) MB)").foregroundStyle(.secondary)
+                        Button(model.file) { NSWorkspace.shared.open(model.page) }.buttonStyle(.link)
+                        Text("(\(model.size / 1_000_000) MB)").foregroundStyle(.secondary)
                     }
                 }
                 GridRow {
                     Text("Model SHA-256").foregroundStyle(.secondary)   // of the model file, not of the app
-                    Text(Settings.model.sha256).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(model.sha256).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Model by").foregroundStyle(.secondary)
+                    Text(model.credit)
                 }
             }
             .font(.callout)
@@ -82,6 +87,7 @@ private struct AboutView: View {
 
 @MainActor enum About {
     private static var window: NSWindow?
+    private static var shownEngine: Engine?   // the model that the kept window shows
 
     private static let timeFormat: DateFormatter = {
         let format = DateFormatter()
@@ -89,11 +95,14 @@ private struct AboutView: View {
         return format
     }()
 
-    static func show(updates: Updates) {
+    static func show(updates: Updates, model: Model) {
+        // The window is kept between showings; a switch of model makes a new one with the new model's rows.
+        if shownEngine != model.engine { window?.close(); window = nil }
         let window = window ?? makeWindow(title: "", AboutView(
             updates: updates, version: info("CFBundleShortVersionString") ?? "", commit: info("RTSourceCommit"),
-            releases: releasesPage(project: info("RTProjectURL")), copyright: info("NSHumanReadableCopyright")))
-        self.window = window
+            releases: releasesPage(project: info("RTProjectURL")), copyright: info("NSHumanReadableCopyright"),
+            model: model))
+        (self.window, shownEngine) = (window, model.engine)
         window.center()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

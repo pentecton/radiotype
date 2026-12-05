@@ -16,13 +16,29 @@ func modelState(after error: Error) -> ModelState {
     }
 }
 
-/// The in-app model download. `received` is in bytes.
-enum DownloadState: Equatable { case idle, downloading(received: Int64), failed }
+/// The in-app model download. `received` and `total` (the model's size) are in bytes.
+enum DownloadState: Equatable { case idle, downloading(received: Int64, total: Int), failed }
+
+/// While a model runs, a switch to the other one (its download, check and load) does not stop dictation: the
+/// running model answers. Only without one does the state of the model being loaded decide.
+func effectiveModelState(running: Bool, loading: ModelState) -> ModelState {
+    running ? .ready : loading
+}
+
+/// An item of the Speech Model menu: "Parakeet (faster, 25 European languages, 668 MB)".
+func modelChoiceTitle(_ model: Model) -> String {
+    "\(model.name) (\(model.summary), \(model.size / 1_000_000) MB)"
+}
+
+/// The Spoken Language menu row. Parakeet detects the language itself, so the row says so and has no choices.
+func spokenLanguageTitle(engine: Engine) -> String {
+    engine == .parakeet ? "Spoken Language: Detected by the model" : "Spoken Language"
+}
 
 /// One line describing the model, shared by the menu and the setup window.
 func modelStatusText(_ model: ModelState, _ download: DownloadState) -> String {
-    if case .downloading(let received) = download {
-        return "Downloading model… \(received / 1_000_000) of \(Settings.model.size / 1_000_000) MB"
+    if case .downloading(let received, let total) = download {
+        return "Downloading model… \(received / 1_000_000) of \(total / 1_000_000) MB"
     }
 
     switch model {

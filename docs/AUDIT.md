@@ -52,21 +52,22 @@ Read the files in `Sources/RadioType/` in this order.
 
 | File | What it does |
 |---|---|
-| `Settings.swift` | The five stored settings (trigger key, language, double-tap for hands-free, press Return after typing, sound while dictating), the stored values of the update check, the sound change in force during a dictation, the table of trigger keys, the one allowed model file with its size and SHA-256, and every link in the app, written out in full. |
-| `Permissions.swift` | Microphone and Accessibility status, the name that System Settings gives Accessibility on this macOS version, the model status text, the menu's status line and its symbol, the menu bar icon with its dot for a newer version, and the short reason that the island shows when a dictation cannot start or finish. |
+| `Settings.swift` | The five stored settings (trigger key, language, double-tap for hands-free, press Return after typing, sound while dictating), the chosen speech model and whether Parakeet was offered once to a Whisper user, the stored values of the update check, the sound change in force during a dictation, the table of trigger keys, the two allowed model files (Parakeet and Whisper) with their sizes and SHA-256, the rule that picks the model at the first launch after an update, and every link in the app, written out in full. |
+| `Permissions.swift` | Microphone and Accessibility status, the name that System Settings gives Accessibility on this macOS version, the model status text, the titles of the Speech Model and Spoken Language menus, the menu's status line and its symbol, the menu bar icon with its dot for a newer version, and the short reason that the island shows when a dictation cannot start or finish. |
 | `ModelDownload.swift` | The network code of the model download. It downloads the pinned model from Hugging Face. It follows redirects only to Hugging Face over HTTPS. It installs the file only if its size and SHA-256 match. |
 | `UpdateCheck.swift` | The network code of the update check, and its rules. One `HEAD` request for the latest-release page of the project. It does not follow the redirect and reads only its address. It accepts only a `302` to a tag `v<version>` of the same project. It also holds when a check is due (once a day, with the switch on, after the setup window showed the switch) and what the app knows about updates. It does not download anything. |
-| `SetupWindow.swift` | The setup window, written in SwiftUI: Microphone, Accessibility and Speech model, and the switch of the daily update check. A finished step shows a green tick in place of its button. |
+| `SetupWindow.swift` | The setup window, written in SwiftUI: Microphone, Accessibility and Speech model (the choice of Parakeet or Whisper, and the one-time offer of Parakeet to a Whisper user), and the switch of the daily update check. A finished step shows a green tick in place of its button. |
 | `Trigger.swift` | Detects the held modifier key with a modifier-only monitor: key down (the microphone opens), a 150 ms hold threshold that tells a dictation from a tap (300 ms for a press within 0.4 s of a tap; a hold let go before 300 ms can still be a first tap, so slow taps still make a double-tap), a double-tap (two taps within 0.4 s) for hands-free mode, and a stuck-key watchdog. |
-| `Microphone.swift` | Records from the default input as 16 kHz mono into an in-memory buffer of 5 minutes. Opens and closes the input on a queue of its own, so a slow device does not hold up the trigger key. When the buffer is full, cuts a part off in the quietest 0.3 s of its last 30 s, and the recording goes on. Zeroes the recording and each part after use. Skips recordings without speech: a key click, a knock or room noise alone never reaches Whisper. |
+| `Microphone.swift` | Records from the default input as 16 kHz mono into an in-memory buffer of 5 minutes. Opens and closes the input on a queue of its own, so a slow device does not hold up the trigger key. When the buffer is full, cuts a part off in the quietest 0.3 s of its last 30 s, and the recording goes on. Zeroes the recording and each part after use. Skips recordings without speech: a key click, a knock or room noise alone never reaches the speech model. |
 | `SoundOutput.swift` | If the user chose it, lowers the volume to a fifth or mutes the default output device while a dictation records, and undoes only that change afterwards. A change that the user made in the meantime stays. Uses the device's own mute switch and volume through CoreAudio; no permission needed. |
-| `Whisper.swift` | Clears the environment variables that steer whisper.cpp. Reads the model once and checks its size and SHA-256 in that read. Loads those same bytes and runs whisper.cpp. Removes bracketed non-speech tags. |
+| `Whisper.swift` | Clears the environment variables that steer whisper.cpp. Reads the model once and checks its size and SHA-256 in that read. Loads those same bytes and runs whisper.cpp. Removes bracketed non-speech tags. Holds the `Transcriber` interface of both engines and the loading rule: the chosen model first, the other model's file if the chosen one is missing or does not open. |
+| `Parakeet.swift` | Loads the checked bytes of the Parakeet model into parakeet.cpp (part of the pinned whisper.cpp) and runs it. Parakeet detects the language itself. Gives it audio in pieces of at most 60 s, cut at the quietest pause, because its memory grows with the square of the length. |
 | `Typist.swift` | Cleans the text and types it as synthetic key events. If you turned the setting on, presses Return after the text. Refuses to type under secure input or when the focused element is a password field. Reads only the subrole of that element. |
 | `Placement.swift` | Where the island goes: the notch (or a stand-in) from screen values, the island's outline, and the screen of the window you type in (from the window list: owner and bounds only). |
 | `IndicatorLayers.swift` | How the island looks: its outline, glyph, label and voice bars, and how it opens and folds. |
 | `Indicator.swift` | The island's window: a non-activating, click-through panel at the top of the screen that shows those layers. |
-| `About.swift` | The About window, written in SwiftUI: the version, the statement that the app does not collect data and what it connects to, what the update check found with the button "Check Now", the commit of the build next to the version, the author, a link to the latest release, and the model file with its SHA-256 and a link to its page. The browser opens the links. This file does not open a connection. |
-| `main.swift` | Start-up, the menu with the line and the switch of the update check, the model download and loading, the state machine that ties the others together, and `devLog`, which is empty outside development builds. |
+| `About.swift` | The About window, written in SwiftUI: the version, the statement that the app does not collect data and what it connects to, what the update check found with the button "Check Now", the commit of the build next to the version, the author, a link to the latest release, and the model file in use with its SHA-256, a link to its page and who made it. The browser opens the links. This file does not open a connection. |
+| `main.swift` | Start-up, the menu with the line and the switch of the update check, the model download, loading and switch (the running model works until the new one is ready; then the other model's file is deleted), the state machine that ties the others together, and `devLog`, which is empty outside development builds. |
 
 Then read:
 
@@ -99,7 +100,7 @@ the upload. It fails on any hit. It matches names line by line, comments
 included. Thus it catches these names, but not every other way to reach the
 same API. The rules:
 
-- `Sources/RadioType/` holds exactly the fifteen files that the test names,
+- `Sources/RadioType/` holds exactly the sixteen files that the test names,
   each a plain file, and two files do not share a name. A new file, a symbolic link or
   any other kind of file fails the test. Thus a new file is a change to the
   test as well, and shows in review. The exceptions below (the network in
@@ -115,9 +116,9 @@ same API. The rules:
   other way to reach the same API.
 - Links are only in `Settings.swift`, written out in full. Another file cannot hold an
   `https://` string, a `URL(string:)` or a `Model(`, so the downloader can
-  fetch only the model that `Settings.swift` names. `Settings.swift` holds
-  exactly three addresses: the model file and its page at a pinned commit of
-  the whisper.cpp repository on Hugging Face, and the author's website,
+  fetch only the two models that `Settings.swift` names. `Settings.swift` holds
+  exactly five addresses: the file and the page of each model at a pinned commit
+  of its repository on Hugging Face, and the author's website,
   `https://pentecton.com`. Any other address fails the check.
 - The check bans other network APIs in every file, those two files included. It bans
   `NSURLConnection`, `NWConnection`, sockets, `CFStream`, `InputStream`/`OutputStream`
@@ -153,7 +154,7 @@ same API. The rules:
   `#if RT_DEV_LOG` and its `#endif`. That block must not hold an `#if` or `#else`.
   Only `bundle.sh --dev` sets that flag.
 - The check bans package dependencies: a `.package(` in `Package.swift`, and a `Package.resolved` file.
-- `Sources/CWhisper/shim.h`, the bridge to whisper.cpp, is exactly `#include <whisper.h>`.
+- `Sources/CWhisper/shim.h`, the bridge to whisper.cpp, is exactly `#include <whisper.h>` and `#include <parakeet.h>`.
 - `bundle.sh` and `build-whisper.sh` refuse to build unless `Vendor/whisper.cpp`
   is checked out at the pinned commit, without local changes.
 
@@ -174,7 +175,9 @@ also runs locally on Linux, as `make workflows`). It fails on any of these:
 - A cache in `release.yml`. A release compiles everything on a fresh machine.
 
 These are checks on the Swift source. They do not cover whisper.cpp. That
-library is C and C++ code, and the project trusts it at its pinned commit. The
+library is C and C++ code, and the project trusts it at its pinned commit. Since
+version 1.2.0 this includes `src/parakeet.cpp` (about 3,900 lines), which runs
+the Parakeet model. The
 checks are also not a sandbox. See [SECURITY.md](../SECURITY.md).
 
 ## Releasing (maintainers)
