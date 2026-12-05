@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pentecton/radiotype/releases/latest/download/RadioType-macos-arm64.zip">
+  <a href="https://github.com/pentecton/radiotype/releases/latest/download/RadioType-macos-arm64.dmg">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/images/download-dark.svg">
       <img src="docs/images/download-light.svg" width="240" height="56" alt="Download for Mac: Apple Silicon, macOS 15 or newer">
@@ -102,9 +102,9 @@ The rule for each change: you must still be able to audit the app in 30 minutes.
 ## Check a release
 
 Check a download before you open it. The notes of each release show these
-commands with the file names of that release.
+commands.
 
-Download `RadioType-macos-arm64.zip` and `RadioType-macos-arm64.zip.sha256`
+Download `RadioType-macos-arm64.dmg` and `RadioType-macos-arm64.dmg.sha256`
 from the same release into a new, empty folder, and open Terminal in that
 folder. Every release uses these names, so an older download in the same
 folder could be the file that you check.
@@ -112,16 +112,15 @@ folder could be the file that you check.
 **Step 1. With the tools of macOS:**
 
 ```sh
-shasum -a 256 -c RadioType-macos-arm64.zip.sha256
-unzip -q RadioType-macos-arm64.zip
-spctl --assess --type execute -vv RadioType.app
+shasum -a 256 -c RadioType-macos-arm64.dmg.sha256
+spctl -a -t open --context context:primary-signature -vv RadioType-macos-arm64.dmg
 ```
 
 The output must hold these lines:
 
 ```
-RadioType-macos-arm64.zip: OK
-RadioType.app: accepted
+RadioType-macos-arm64.dmg: OK
+RadioType-macos-arm64.dmg: accepted
 source=Notarized Developer ID
 origin=Developer ID Application: <name of the signer> (<team ID>)
 ```
@@ -131,8 +130,8 @@ its page shows it, without the `v`:
 
 ```sh
 version=1.0.0
-gh release verify-asset "v$version" RadioType-macos-arm64.zip --repo pentecton/radiotype
-gh attestation verify RadioType-macos-arm64.zip --repo pentecton/radiotype \
+gh release verify-asset "v$version" RadioType-macos-arm64.dmg --repo pentecton/radiotype
+gh attestation verify RadioType-macos-arm64.dmg --repo pentecton/radiotype \
   --signer-workflow pentecton/radiotype/.github/workflows/release.yml
 ```
 
@@ -141,7 +140,7 @@ Each command must report that the verification succeeded.
 | Check | What it tells you |
 |---|---|
 | `shasum` | The download is complete. |
-| `spctl` | Who signed the app, and that Apple scanned it. |
+| `spctl` | Who signed the disk image, and that Apple scanned it. |
 | `gh release verify-asset` | This file is the file that was published under this tag. |
 | `gh attestation verify` | The release workflow of this repository built the file, and from which commit. |
 
@@ -158,9 +157,9 @@ RadioType needs an Apple Silicon Mac (M1 or later) with macOS 15 or newer,
 and about 700 MB of disk space. It does not run on Intel Macs.
 
 Download
-[`RadioType-macos-arm64.zip`](https://github.com/pentecton/radiotype/releases/latest/download/RadioType-macos-arm64.zip)
-(the latest version), [check it](#check-a-release), and move `RadioType.app`
-to `/Applications`.
+[`RadioType-macos-arm64.dmg`](https://github.com/pentecton/radiotype/releases/latest/download/RadioType-macos-arm64.dmg)
+(the latest version), [check it](#check-a-release), open it, and drag
+RadioType to Applications. Releases also include a zip.
 
 With Homebrew:
 

@@ -30,11 +30,13 @@ window shows "Processor" with an Intel chip, RadioType does not run on it.
 ## Install
 
 1. Download
-   [`RadioType-macos-arm64.zip`](https://github.com/pentecton/radiotype/releases/latest/download/RadioType-macos-arm64.zip)
+   [`RadioType-macos-arm64.dmg`](https://github.com/pentecton/radiotype/releases/latest/download/RadioType-macos-arm64.dmg)
    (the latest version). Older versions are on the
-   [releases page](https://github.com/pentecton/radiotype/releases).
-2. Check the zip file (see [Check a release](../README.md#check-a-release)).
-3. Unzip the file. Move `RadioType.app` to `/Applications`. Open the app.
+   [releases page](https://github.com/pentecton/radiotype/releases). Each
+   release also has the same app as `RadioType-macos-arm64.zip`.
+2. Check the disk image (see [Check a release](../README.md#check-a-release)).
+3. Open the disk image. In its window, drag RadioType to the Applications
+   folder. Eject the disk image, then open RadioType from Applications.
 4. A setup window lists three steps. The window ticks off each step as soon
    as the step is done:
    - Microphone: "Allow…" shows the system prompt.
