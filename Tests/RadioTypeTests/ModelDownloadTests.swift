@@ -4,22 +4,27 @@ import XCTest
 final class ModelDownloadTests: XCTestCase {
     func testURLIsThePinnedFile() {
         XCTAssertEqual(
-            Settings.model.download.absoluteString,
+            Settings.whisper.download.absoluteString,
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/"
                 + "ggml-large-v3-turbo-q5_0.bin"
+        )
+        XCTAssertEqual(
+            Settings.parakeet.download.absoluteString,
+            "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/"
+                + "ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
         )
     }
 
     /// The links in Settings.swift are written out in full, so check that they agree: both name the model's
     /// file at the same commit, and differ only in /resolve/ (the file) and /blob/ (its page, linked from About).
     func testModelLinksAgree() {
-        for model in [Settings.model, testModel] {
+        for model in Settings.models + [testModel] {
             XCTAssertEqual(model.download.lastPathComponent, model.file)
             XCTAssertEqual(model.page.absoluteString,
                            model.download.absoluteString.replacingOccurrences(of: "/resolve/", with: "/blob/"))
             XCTAssertNotEqual(model.page, model.download)
         }
-        XCTAssertEqual(testModel.download.deletingLastPathComponent(), Settings.model.download.deletingLastPathComponent())
+        XCTAssertEqual(testModel.download.deletingLastPathComponent(), Settings.whisper.download.deletingLastPathComponent())
     }
 
     /// The request does not name the app, the macOS version or the user's language, and the session does
@@ -85,7 +90,7 @@ final class ModelDownloadTests: XCTestCase {
     // MARK: - The checks after the download, on local files (no network)
 
     /// A 4-byte model, so each check can be tried with a file of the right or the wrong bytes.
-    private let tiny = Model(
+    private let tiny = Model(engine: .whisper, name: "tiny", summary: "", credit: "",
         file: "tiny.bin", size: 4,
         sha256: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",   // SHA-256 of 01 02 03 04
         download: testModel.download, page: testModel.page)

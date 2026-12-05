@@ -17,7 +17,7 @@ let package = Package(
             name: "RadioType", dependencies: ["CWhisper"], swiftSettings: inc,
             linkerSettings: [
                 .unsafeFlags(["-L" + whisper + "/lib"]),
-                .linkedLibrary("whisper"), .linkedLibrary("ggml"), .linkedLibrary("ggml-base"),
+                .linkedLibrary("whisper"), .linkedLibrary("parakeet"), .linkedLibrary("ggml"), .linkedLibrary("ggml-base"),
                 .linkedLibrary("ggml-cpu"), .linkedLibrary("ggml-metal"), .linkedLibrary("ggml-blas"),
                 .linkedLibrary("c++"),
                 .linkedFramework("Accelerate"), .linkedFramework("Metal"),

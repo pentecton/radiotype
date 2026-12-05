@@ -4,6 +4,23 @@ import Foundation
 
 enum WhisperError: Error, Equatable { case missing, sizeMismatch, hashMismatch, loadFailed }
 
+/// A loaded speech engine. Not thread-safe: the app creates it and uses it only on its `work` queue, one job at a time.
+protocol Transcriber: AnyObject, Sendable {
+    /// Blocking. `samples` are 16 kHz mono Float32. Returns "" for silence and nil if the engine fails.
+    /// `language` is a code of `Settings.languages`; an engine that detects the language itself ignores it.
+    func transcribe(_ samples: [Float], language: String) -> String?
+}
+
+/// The threads an engine computes with: all cores but two, so the Mac stays responsive, and at most 8.
+func inferenceThreads() -> Int32 {
+    Int32(max(1, min(8, ProcessInfo.processInfo.activeProcessorCount - 2)))
+}
+
+/// True if any sample is above about -60 dBFS. On digital silence, engines type words that were never said.
+func hasSound(_ samples: [Float]) -> Bool {
+    samples.contains { abs($0) > 0.001 }
+}
+
 /// whisper.cpp and ggml read environment variables that make them load code (ANEFORGE_ENCODER, ANEFORGE_DYLIB,
 /// GGML_BACKEND_PATH), start a debugger after a crash (GGML_BACKTRACE_LLDB), write a GPU trace file
 /// (GGML_METAL_CAPTURE_COMPUTE with METAL_CAPTURE_ENABLED) or change how they run (the other GGML_ names).
@@ -22,6 +39,51 @@ func clearWhisperEnvironment() {
         unsetenv(name)
     }
     setenv("GGML_NO_BACKTRACE", "1", 1)
+}
+
+/// Reads `model`'s file, checks its size and SHA-256 in that read, and starts its engine on those bytes. `report`
+/// gets the verifying progress, then `.loading`.
+func openEngine(_ model: Model, report: (ModelState) -> Void = { _ in }) throws -> any Transcriber {
+    let verified = try readVerifiedModel(at: Settings.file(model), expected: model) { report(.verifying($0)) }
+    report(.loading)
+    switch model.engine {
+    case .parakeet: return try Parakeet(verified)
+    case .whisper: return try Whisper(verified)
+    }
+}
+
+/// Opens the first of `candidates` whose file is on disk and opens: the chosen model, then the other one. `state` is
+/// `.ready` on success; otherwise the state of the first failure, which the setup window explains, or `.missing`
+/// when no file is on disk. `failed` lists the candidates on disk that did not open.
+func openFirstModel(_ candidates: [Model], isOnDisk: (Model) -> Bool, open: (Model) throws -> any Transcriber)
+    -> (model: Model?, engine: (any Transcriber)?, state: ModelState, failed: [Model]) {
+    var failed: [Model] = [], firstFailure: ModelState?
+    for model in candidates where isOnDisk(model) {
+        do {
+            let engine = try open(model)
+            return (model, engine, .ready, failed)
+        } catch {
+            devLog("model error \(model.engine) \((error as NSError).domain) \((error as NSError).code)")
+            failed.append(model)
+            firstFailure = firstFailure ?? modelState(after: error)
+        }
+    }
+    return (nil, nil, firstFailure ?? .missing, failed)
+}
+
+/// The model files to delete once `running` runs: every other model's. Never the running model's own file.
+func filesToDelete(running: Model) -> [Model] {
+    Settings.models.filter { $0.engine != running.engine }
+}
+
+/// What a finished load means: the model that is the choice from now on, and the files to delete. A model that
+/// opened is the choice, and the other file goes. A switch whose new model did not open keeps the running model as
+/// the choice, and only the new file goes. With nothing running and nothing opened, nothing changes (nil, none):
+/// the setup window explains the failure.
+func loadOutcome(running: Model?, loaded: Model?, failed: [Model]) -> (chosen: Engine?, delete: [Model]) {
+    if let loaded { return (loaded.engine, filesToDelete(running: loaded)) }
+    guard let running else { return (nil, []) }
+    return (running.engine, failed.filter { $0.engine != running.engine })
 }
 
 /// Model bytes that had the pinned size and SHA-256. Only `readVerifiedModel` can make one.
@@ -66,7 +128,7 @@ func cleanTranscript(_ raw: String) -> String {
 }
 
 /// Not thread-safe: use from one serial background queue at a time.
-final class Whisper {
+final class Whisper: Transcriber {
     private let ctx: OpaquePointer
 
     init(_ model: VerifiedModel) throws {
@@ -94,10 +156,10 @@ final class Whisper {
     func transcribe(_ samples: [Float], language: String) -> String? {
         // Whisper hallucinates words ("you") on digital silence, with a near-zero no-speech
         // probability, so its own threshold cannot catch it. Skip audio below about -60 dBFS.
-        guard samples.contains(where: { abs($0) > 0.001 }) else { return "" }
+        guard hasSound(samples) else { return "" }
 
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
-        params.n_threads = Int32(max(1, min(8, ProcessInfo.processInfo.activeProcessorCount - 2)))
+        params.n_threads = inferenceThreads()
         // Only what differs from whisper.cpp's defaults at the pinned commit.
         params.no_timestamps = true
         params.suppress_nst = true

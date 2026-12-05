@@ -52,21 +52,24 @@ final class SourcePolicyTests: XCTestCase {
         }
     }
 
-    /// Settings.swift holds exactly three addresses: the model file and its page, at one pinned commit of the
-    /// whisper.cpp repository on Hugging Face, and the author's website.
-    func testSettingsHoldsOnlyTheThreeAddresses() throws {
+    /// Settings.swift holds exactly five addresses: each model's file and its page, at a pinned commit of its
+    /// repository on Hugging Face, and the author's website.
+    func testSettingsHoldsOnlyTheFiveAddresses() throws {
         let settings = try XCTUnwrap(try Self.sources().first { $0.path == "Settings.swift" })
         let regex = try NSRegularExpression(pattern: #"https://[^"]*"#)
         let text = settings.text
         let found = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
             .map { String(text[Range($0.range, in: text)!]) }
-        let modelFile = #"^https://huggingface\.co/ggerganov/whisper\.cpp/resolve/[0-9a-f]{40}/ggml-large-v3-turbo-q5_0\.bin$"#
-        let modelPage = modelFile.replacingOccurrences(of: "/resolve/", with: "/blob/")
+        let whisperFile = #"^https://huggingface\.co/ggerganov/whisper\.cpp/resolve/[0-9a-f]{40}/ggml-large-v3-turbo-q5_0\.bin$"#
+        let parakeetFile =
+            #"^https://huggingface\.co/ggml-org/parakeet-GGUF/resolve/[0-9a-f]{40}/ggml-parakeet-tdt-0\.6b-v3-q8_0\.bin$"#
         let count = { (pattern: String) in found.filter { $0.range(of: pattern, options: .regularExpression) != nil }.count }
 
-        XCTAssertEqual(found.count, 3, "\(found)")
-        XCTAssertEqual(count(modelFile), 1, "\(found)")
-        XCTAssertEqual(count(modelPage), 1, "\(found)")
+        XCTAssertEqual(found.count, 5, "\(found)")
+        for file in [whisperFile, parakeetFile] {
+            XCTAssertEqual(count(file), 1, "\(found)")
+            XCTAssertEqual(count(file.replacingOccurrences(of: "/resolve/", with: "/blob/")), 1, "\(found)")
+        }
         XCTAssertTrue(found.contains("https://pentecton.com"), "\(found)")
     }
 
@@ -157,7 +160,8 @@ final class SourcePolicyTests: XCTestCase {
         }
     }
 
-    /// whisper.cpp, vendored at a pinned commit, is the only code from outside; it reaches Swift through one header.
+    /// whisper.cpp, vendored at a pinned commit, is the only code from outside; it reaches Swift through one shim:
+    /// whisper.h and parakeet.h, nothing else.
     func testNoPackageDependencies() throws {
         let package = try String(contentsOf: Self.root.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertNil(package.range(of: #"\.package\s*\("#, options: .regularExpression), "Package.swift has a dependency")
@@ -167,14 +171,14 @@ final class SourcePolicyTests: XCTestCase {
             XCTAssertNotEqual(url.lastPathComponent, "Package.resolved", url.path)
         }
         let shim = try String(contentsOf: Self.root.appendingPathComponent("Sources/CWhisper/shim.h"), encoding: .utf8)
-        XCTAssertEqual(shim.trimmingCharacters(in: .whitespacesAndNewlines), "#include <whisper.h>")
+        XCTAssertEqual(shim.trimmingCharacters(in: .whitespacesAndNewlines), "#include <whisper.h>\n#include <parakeet.h>")
     }
 
     /// The rules above see every file, and a new file is a deliberate change: it must be added here, in review.
     func testSourcesAreExactlyTheKnownFiles() throws {
         let known: Set = [
             "About.swift", "Indicator.swift", "IndicatorLayers.swift", "Microphone.swift", "ModelDownload.swift",
-            "Permissions.swift", "Placement.swift", "Settings.swift", "SetupWindow.swift", "SoundOutput.swift",
+            "Parakeet.swift", "Permissions.swift", "Placement.swift", "Settings.swift", "SetupWindow.swift", "SoundOutput.swift",
             "Trigger.swift", "Typist.swift", "UpdateCheck.swift", "Whisper.swift", "main.swift",
         ]
         let paths = try Self.sources().map(\.path)
