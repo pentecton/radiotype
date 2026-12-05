@@ -81,4 +81,74 @@ final class SettingsTests: XCTestCase {
         for (code, _) in Settings.languages.dropFirst() { XCTAssertGreaterThanOrEqual(whisper_lang_id(code), 0, code) }
         XCTAssertEqual(Settings.languages.first?.code, "auto")
     }
+
+    // MARK: - The update check's stored values
+
+    /// Runs `body` with the update check's keys removed, and puts back what was stored.
+    private func withCleanUpdateKeys(_ body: (UserDefaults) -> Void) {
+        withCleanUpdateSettings(body)
+    }
+
+    func testUpdateCheckIsOnUnlessTurnedOff() {
+        withCleanUpdateKeys { defaults in
+            XCTAssertTrue(Settings.checkForUpdates)
+            XCTAssertFalse(Settings.updateCheckDisclosed)
+            Settings.checkForUpdates = false
+            XCTAssertFalse(Settings.checkForUpdates)
+            // `defaults write … checkForUpdates false` without -bool stores a string. A person who wrote "off" in any
+            // of these ways gets off, and a value that says nothing clear also reads as off.
+            for off: Any in ["false", "NO", "0", 0, "off", "", Date()] {
+                defaults.set(off, forKey: "checkForUpdates")
+                XCTAssertFalse(Settings.checkForUpdates, "\(off)")
+            }
+            for on: Any in ["true", "YES", "1", 1, true] {
+                defaults.set(on, forKey: "checkForUpdates")
+                XCTAssertTrue(Settings.checkForUpdates, "\(on)")
+            }
+            Settings.updateCheckDisclosed = true
+            XCTAssertTrue(Settings.updateCheckDisclosed)
+        }
+    }
+
+    /// The preferences file can be edited by hand, so a stored version is parsed again when it is read.
+    func testStoredVersionIsValidatedOnRead() {
+        withCleanUpdateKeys { defaults in
+            XCTAssertNil(Settings.latestVersion)
+            Settings.latestVersion = Version("1.1.0")
+            XCTAssertEqual(defaults.string(forKey: "latestVersion"), "1.1.0")
+            XCTAssertEqual(Settings.latestVersion, Version("1.1.0"))
+            for bad: Any in ["9999999.0.0", "<script>", "1.1", 7, Date(), ["1.1.0"]] {
+                defaults.set(bad, forKey: "latestVersion")
+                XCTAssertNil(Settings.latestVersion, "\(bad)")
+            }
+            Settings.latestVersion = nil
+            XCTAssertNil(defaults.object(forKey: "latestVersion"))
+        }
+    }
+
+    func testUpdateTimesRoundTrip() {
+        withCleanUpdateKeys { defaults in
+            let time = Date(timeIntervalSince1970: 1_800_000_000)
+            XCTAssertNil(Settings.lastUpdateAttempt)
+            XCTAssertNil(Settings.lastUpdateAnswer)
+            Settings.lastUpdateAttempt = time
+            Settings.lastUpdateAnswer = time.addingTimeInterval(1)
+            XCTAssertEqual(Settings.lastUpdateAttempt, time)
+            XCTAssertEqual(Settings.lastUpdateAnswer, time.addingTimeInterval(1))
+            defaults.set("yesterday", forKey: "lastUpdateAttempt")
+            XCTAssertNil(Settings.lastUpdateAttempt)
+            Settings.lastUpdateAnswer = nil
+            XCTAssertNil(defaults.object(forKey: "lastUpdateAnswer"))
+        }
+    }
+}
+
+/// Runs `body` with the update check's stored values removed, and puts back what was stored.
+func withCleanUpdateSettings(_ body: (UserDefaults) throws -> Void) rethrows {
+    let defaults = UserDefaults.standard
+    let keys = ["checkForUpdates", "updateCheckDisclosed", "lastUpdateAttempt", "lastUpdateAnswer", "latestVersion"]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    keys.forEach(defaults.removeObject(forKey:))
+    defer { zip(keys, saved).forEach { defaults.set($1, forKey: $0) } }
+    try body(defaults)
 }

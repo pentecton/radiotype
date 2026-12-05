@@ -89,6 +89,19 @@ final class PermissionsTests: XCTestCase {
         XCTAssertEqual(pixels(3, 3).a, 0)           // the outer ones are 6 pt
     }
 
+    /// A newer version adds a dot at the top right. The icon stays a template, and the bars do not move.
+    func testMenuBarIconDot() throws {
+        let plain = try render(menuBarIcon()), dotted = try render(menuBarIcon(dot: true))
+        XCTAssertTrue(menuBarIcon(dot: true).isTemplate)
+        XCTAssertEqual(menuBarIcon(dot: true).size, CGSize(width: 18, height: 18))
+        XCTAssertEqual(plain(15.5, 15.5).a, 0)
+        XCTAssertGreaterThan(dotted(15.5, 15.5).a, 200)
+        XCTAssertGreaterThan(dotted(14, 15.5).a, 200)    // 5 pt wide: from 13 to 18
+        XCTAssertEqual(dotted(12, 15.5).a, 0)
+        XCTAssertEqual(dotted(15, 12.5).a, 0)            // a gap between the dot and the bar under it
+        for x in [3.0, 6, 9, 12, 15] { XCTAssertEqual(dotted(x, 9).a, plain(x, 9).a, "bar at \(x)") }
+    }
+
     /// Draws `image` at 4× and returns a lookup of RGBA by point (y up).
     private func render(_ image: NSImage) throws -> (CGFloat, CGFloat) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
         let scale: CGFloat = 4, w = Int(image.size.width * scale), h = Int(image.size.height * scale)

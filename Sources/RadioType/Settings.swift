@@ -128,6 +128,56 @@ enum Settings {
         }
     }
 
+    // MARK: - The update check (UpdateCheck.swift)
+
+    /// Once a day the app asks GitHub for the number of the latest version. On unless the user turned it off.
+    /// A stored value that does not say "on" is off: `defaults write … false` without `-bool` stores a string.
+    static var checkForUpdates: Bool {
+        get { UserDefaults.standard.object(forKey: "checkForUpdates") == nil || UserDefaults.standard.bool(forKey: "checkForUpdates") }
+        set { UserDefaults.standard.set(newValue, forKey: "checkForUpdates") }
+    }
+
+    /// The setup window, with the row that names the daily check, has been closed once. Before that the app
+    /// does not check by itself.
+    static var updateCheckDisclosed: Bool {
+        get { UserDefaults.standard.bool(forKey: "updateCheckDisclosed") }
+        set { UserDefaults.standard.set(newValue, forKey: "updateCheckDisclosed") }
+    }
+
+    /// When the app last asked, and when it last got an answer. nil: never.
+    static var lastUpdateAttempt: Date? {
+        get { UserDefaults.standard.object(forKey: "lastUpdateAttempt") as? Date }
+        set { store(newValue, "lastUpdateAttempt") }
+    }
+    static var lastUpdateAnswer: Date? {
+        get { UserDefaults.standard.object(forKey: "lastUpdateAnswer") as? Date }
+        set { store(newValue, "lastUpdateAnswer") }
+    }
+
+    /// The version that the last answer named. Stored as text and parsed again on every read, so a value that
+    /// somebody wrote into the preferences by hand is either a version or nothing.
+    static var latestVersion: Version? {
+        get { (UserDefaults.standard.object(forKey: "latestVersion") as? String).flatMap(Version.init) }
+        set { store(newValue?.description, "latestVersion") }
+    }
+
+    /// Sets the value, or removes the key for nil.
+    private static func store(_ value: Any?, _ key: String) {
+        if let value {
+            UserDefaults.standard.set(value, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// Homebrew keeps a folder for each cask that it installed. With it, the About window names the command
+    /// that updates the app. A Homebrew in another place is not seen; the general text is still correct then.
+    static var installedByHomebrew: Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: "/opt/homebrew/Caskroom/radiotype", isDirectory: &isFolder)
+            && isFolder.boolValue
+    }
+
     static let languages: [(code: String, title: String)] = [
         ("auto", "Auto-detect"), ("en", "English"), ("de", "German"), ("es", "Spanish"),
         ("fr", "French"), ("it", "Italian"), ("pt", "Portuguese"), ("nl", "Dutch"),

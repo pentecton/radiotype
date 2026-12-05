@@ -84,8 +84,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
-    private var statusLine: NSMenuItem?   // the menu's first line, retitled while the menu is open
-    private let setup = SetupWindow()
+    private var statusLine: NSMenuItem?   // the menu's status line, retitled while the menu is open
+    private let updates = Updates(project: About.info("RTProjectURL"), running: About.info("CFBundleShortVersionString"))
+    private lazy var setup = SetupWindow(updates: updates)
     private var downloader: ModelDownload?
     private var rejectedFileDate: Date?   // the model file that last failed verification
 
@@ -122,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SoundOutput.restore()   // a crash or forced quit during a dictation may have left the sound muted or lowered
         menu.delegate = self
         statusItem.menu = menu
-        statusItem.button?.image = menuBarIcon()
+        showUpdateDot()
 
         trigger.onDown = { [weak self] in self?.keyDown() }
         trigger.onPress = { [weak self] in self?.startRecording() }
@@ -135,12 +136,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         setup.onDownload = { [weak self] in self?.startDownload() }
         setup.onCancelDownload = { [weak self] in self?.cancelDownload() }
+        setup.onClose = { [weak self] in self?.updates.markDisclosed() }   // the user has seen the row about the check
+        updates.onChange = { [weak self] in self?.showUpdateDot() }
+        updates.startTimer()
 
         loadModel()
         startTriggerWhenTrusted()
 
         // No permission prompt at launch: the setup window explains each one and asks when the user is ready.
-        if !Permissions.microphone || !Permissions.accessibility || Settings.modelFileDate == nil {
+        // It also opens once for a user who finished setup before the app had an update check: the app does
+        // not check until the window with that row has been closed.
+        if !Permissions.microphone || !Permissions.accessibility || Settings.modelFileDate == nil
+            || (updates.canCheck && !updates.state.disclosed) {
             setup.show()
         }
     }
@@ -149,9 +156,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SoundOutput.restore()
     }
 
+    /// The menu bar icon gets a dot while the app knows of a newer version.
+    private func showUpdateDot() {
+        statusItem.button?.image = menuBarIcon(dot: updates.available != nil)
+    }
+
     // MARK: - Model
 
-    /// Retitles the open menu's first line and updates the setup window.
+    /// Retitles the open menu's status line and updates the setup window.
     private func showModelStatus() {
         refreshStatusLine()
         setup.update(model: model, download: download)
@@ -455,6 +467,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Every item has a symbol, so all titles start at the same edge. (macOS 26 gives Quit a symbol of its own
         // and pushes every item without one to the right.)
         let needsSetup = menuNeedsSetup(block())
+        if let version = updates.available {   // stays until this copy is that version or a later one
+            menu.addItem(item(updateMenuTitle(version), #selector(openLatestRelease), symbol: "arrow.down.circle"))
+            menu.addItem(.separator())
+        }
         statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
         statusLine?.isEnabled = false
         refreshStatusLine()
@@ -472,6 +488,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                              on: Settings.doubleTapHandsFree))
         options.addItem(item("Press Return After Typing", #selector(togglePressReturn), symbol: "return",
                              on: Settings.pressReturn))
+        if updates.canCheck {
+            // "Daily": the plain title is the name of a command on a Mac, and this item is a switch.
+            options.addItem(item("Check for Updates Daily", #selector(toggleUpdateCheck),
+                                 symbol: "arrow.triangle.2.circlepath", on: updates.state.enabled))
+        }
         options.addItem(submenu("While Dictating", symbol: Settings.dictationSound.symbol,
                                 DictationSound.allCases.map { ($0.title, $0.rawValue, $0.symbol) },
                                 current: Settings.dictationSound.rawValue, #selector(chooseDictationSound(_:))))
@@ -528,7 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showSetup() { setup.show() }
-    @objc private func showAbout() { About.show() }
+    @objc private func showAbout() { About.show(updates: updates) }
 
     @objc private func chooseTriggerKey(_ sender: NSMenuItem) {
         if let key = (sender.representedObject as? String).flatMap(TriggerKey.init(rawValue:)) {
@@ -538,6 +559,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleDoubleTap() { Settings.doubleTapHandsFree.toggle() }
     @objc private func togglePressReturn() { Settings.pressReturn.toggle() }
+    @objc private func toggleUpdateCheck() { updates.setEnabled(!updates.state.enabled) }
+
+    /// The browser opens the page of the latest release: the fixed address, never one from GitHub's answer.
+    @objc private func openLatestRelease() {
+        if let page = updates.releasesPage { NSWorkspace.shared.open(page) }
+    }
 
     @objc private func chooseDictationSound(_ sender: NSMenuItem) {
         if let choice = (sender.representedObject as? String).flatMap(DictationSound.init(rawValue:)) {

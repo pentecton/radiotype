@@ -53,4 +53,34 @@ final class AboutTests: XCTestCase {
             XCTAssertNil(About.releasesPage(project: address), address ?? "nil")
         }
     }
+
+    /// The line of the About window about updates, in every state.
+    func testUpdateStatusText() {
+        let r = Version("1.0.0")!, t = Date(timeIntervalSince1970: 1_800_000_000), shown = "today, 22:53"
+        func text(_ state: UpdateState, lastAnswer: String? = nil) -> String {
+            About.updateStatus(state, running: r, lastAnswer: lastAnswer)
+        }
+        // A newer version is the news, whatever else is true.
+        XCTAssertEqual(text(UpdateState(enabled: true, disclosed: true, latest: Version("1.1.0"), lastAttempt: t, lastAnswer: t),
+                            lastAnswer: shown), "Version 1.1.0 is available.")
+        XCTAssertEqual(text(UpdateState(enabled: false, disclosed: true, latest: Version("1.1.0"), lastAttempt: t)),
+                       "Version 1.1.0 is available.")
+        XCTAssertEqual(text(UpdateState(enabled: true, disclosed: true)), "Not checked yet.")
+        XCTAssertEqual(text(UpdateState(enabled: false, disclosed: true)), "The daily check is off.")
+        XCTAssertEqual(text(UpdateState(enabled: true, disclosed: true, lastAttempt: t)),
+                       "The last check did not get an answer.")
+        XCTAssertEqual(text(UpdateState(enabled: true, disclosed: true, latest: r, lastAttempt: t,
+                                        lastAnswer: t.addingTimeInterval(-86_400)), lastAnswer: shown),
+                       "The last check did not get an answer. Last answer: today, 22:53.")
+        XCTAssertEqual(text(UpdateState(enabled: true, disclosed: true, latest: r, lastAttempt: t, lastAnswer: t),
+                            lastAnswer: shown), "This is the latest version. Last checked: today, 22:53.")
+        XCTAssertEqual(text(UpdateState(enabled: false, disclosed: true, latest: r, lastAttempt: t, lastAnswer: t),
+                            lastAnswer: shown),
+                       "This is the latest version. Last checked: today, 22:53. The daily check is off.")
+        // A copy that is newer than the latest release (a development build) is also up to date.
+        XCTAssertEqual(text(UpdateState(enabled: true, disclosed: true, latest: Version("0.9.0"), lastAttempt: t, lastAnswer: t),
+                            lastAnswer: shown), "This is the latest version. Last checked: today, 22:53.")
+        XCTAssertEqual(text(UpdateState(enabled: true, disclosed: true, latest: Version("1.1.0"), lastAttempt: t,
+                                        checking: true)), "Checking…")
+    }
 }

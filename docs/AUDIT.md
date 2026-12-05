@@ -52,10 +52,11 @@ Read the files in `Sources/RadioType/` in this order.
 
 | File | What it does |
 |---|---|
-| `Settings.swift` | The five stored settings (trigger key, language, double-tap for hands-free, press Return after typing, sound while dictating), the sound change in force during a dictation, the table of trigger keys, the one allowed model file with its size and SHA-256, and every link in the app, written out in full. |
-| `Permissions.swift` | Microphone and Accessibility status, the name that System Settings gives Accessibility on this macOS version, the model status text, the menu's status line and its symbol, the menu bar icon, and the short reason that the island shows when a dictation cannot start or finish. |
-| `ModelDownload.swift` | The only network code. It downloads the pinned model from Hugging Face. It follows redirects only to Hugging Face over HTTPS. It installs the file only if its size and SHA-256 match. |
-| `SetupWindow.swift` | The setup window, written in SwiftUI: Microphone, Accessibility and Speech model. A finished step shows a green tick in place of its button. |
+| `Settings.swift` | The five stored settings (trigger key, language, double-tap for hands-free, press Return after typing, sound while dictating), the stored values of the update check, the sound change in force during a dictation, the table of trigger keys, the one allowed model file with its size and SHA-256, and every link in the app, written out in full. |
+| `Permissions.swift` | Microphone and Accessibility status, the name that System Settings gives Accessibility on this macOS version, the model status text, the menu's status line and its symbol, the menu bar icon with its dot for a newer version, and the short reason that the island shows when a dictation cannot start or finish. |
+| `ModelDownload.swift` | The network code of the model download. It downloads the pinned model from Hugging Face. It follows redirects only to Hugging Face over HTTPS. It installs the file only if its size and SHA-256 match. |
+| `UpdateCheck.swift` | The network code of the update check, and its rules. One `HEAD` request for the latest-release page of the project. It does not follow the redirect and reads only its address. It accepts only a `302` to a tag `v<version>` of the same project. It also holds when a check is due (once a day, with the switch on, after the setup window showed the switch) and what the app knows about updates. It does not download anything. |
+| `SetupWindow.swift` | The setup window, written in SwiftUI: Microphone, Accessibility and Speech model, and the switch of the daily update check. A finished step shows a green tick in place of its button. |
 | `Trigger.swift` | Detects the held modifier key with a modifier-only monitor: key down (the microphone opens), a 150 ms hold threshold that tells a dictation from a tap (300 ms for a press within 0.4 s of a tap; a hold let go before 300 ms can still be a first tap, so slow taps still make a double-tap), a double-tap (two taps within 0.4 s) for hands-free mode, and a stuck-key watchdog. |
 | `Microphone.swift` | Records from the default input as 16 kHz mono into an in-memory buffer of 5 minutes. When the buffer is full, cuts a part off in the quietest 0.3 s of its last 30 s, and the recording goes on. Zeroes the recording and each part after use. Skips recordings without speech: a key click, a knock or room noise alone never reaches Whisper. |
 | `SoundOutput.swift` | If the user chose it, lowers the volume to a fifth or mutes the default output device while a dictation records, and undoes only that change afterwards. A change that the user made in the meantime stays. Uses the device's own mute switch and volume through CoreAudio; no permission needed. |
@@ -64,14 +65,14 @@ Read the files in `Sources/RadioType/` in this order.
 | `Placement.swift` | Where the island goes: the notch (or a stand-in) from screen values, the island's outline, and the screen of the window you type in (from the window list: owner and bounds only). |
 | `IndicatorLayers.swift` | How the island looks: its outline, glyph, label and voice bars, and how it opens and folds. |
 | `Indicator.swift` | The island's window: a non-activating, click-through panel at the top of the screen that shows those layers. |
-| `About.swift` | The About window, written in SwiftUI: the version, the statement that the app does not collect data or check for updates, the commit of the build next to the version, the author, a link to the latest release, and the model file with its SHA-256 and a link to its page. The browser opens the links. The app does not open a connection. |
-| `main.swift` | Start-up, the menu, the model download and loading, the state machine that ties the others together, and `devLog`, which is empty outside development builds. |
+| `About.swift` | The About window, written in SwiftUI: the version, the statement that the app does not collect data and what it connects to, what the update check found with the button "Check Now", the commit of the build next to the version, the author, a link to the latest release, and the model file with its SHA-256 and a link to its page. The browser opens the links. This file does not open a connection. |
+| `main.swift` | Start-up, the menu with the line and the switch of the update check, the model download and loading, the state machine that ties the others together, and `devLog`, which is empty outside development builds. |
 
 Then read:
 
 - `Tests/RadioTypeTests/SourcePolicyTests.swift` and `scripts/zizmor.sh`,
   which enforce the rules below.
-- `Sources/RadioType/ModelDownload.swift`, the only Swift file allowed to use the network.
+- `Sources/RadioType/ModelDownload.swift` and `Sources/RadioType/UpdateCheck.swift`, the only Swift files allowed to use the network.
 - `scripts/bundle.sh`, `Resources/` (Info.plist, entitlements, the icon as SVG),
   `scripts/make-icon.swift` (draws the icon at build time) and `Package.swift`
   (Apple frameworks and whisper.cpp only, without package dependencies).
@@ -98,21 +99,27 @@ the upload. It fails on any hit. It matches names line by line, comments
 included. Thus it catches these names, but not every other way to reach the
 same API. The rules:
 
-- `Sources/RadioType/` holds exactly the fourteen files that the test names,
+- `Sources/RadioType/` holds exactly the fifteen files that the test names,
   each a plain file, and two files do not share a name. A new file, a symbolic link or
   any other kind of file fails the test. Thus a new file is a change to the
   test as well, and shows in review. The exceptions below (the network in
-  `ModelDownload.swift`, links in `Settings.swift`) go by path, so a file of
+  `ModelDownload.swift` and `UpdateCheck.swift`, links in `Settings.swift`) go by path, so a file of
   the same name in a subfolder gets none.
-- Network code is only in `ModelDownload.swift`. `URLSession` and `URLRequest`
-  do not appear in another file.
+- Network code is only in `ModelDownload.swift` and `UpdateCheck.swift`.
+  `URLSession` and `URLRequest` do not appear in another file.
+- `UpdateCheck.swift` does not name the usual ways to get more than the
+  headers of an answer: a download or upload task, a call, a delegate or a
+  closure that receives a body, or a request body. It sets the request method
+  once, to `HEAD`, and makes one session, with the settings of the model
+  download. As with the other rules, this catches these names, not every
+  other way to reach the same API.
 - Links are only in `Settings.swift`, written out in full. Another file cannot hold an
   `https://` string, a `URL(string:)` or a `Model(`, so the downloader can
   fetch only the model that `Settings.swift` names. `Settings.swift` holds
   exactly three addresses: the model file and its page at a pinned commit of
   the whisper.cpp repository on Hugging Face, and the author's website,
   `https://pentecton.com`. Any other address fails the check.
-- The check bans other network APIs in every file, that file included. It bans
+- The check bans other network APIs in every file, those two files included. It bans
   `NSURLConnection`, `NWConnection`, sockets, `CFStream`, `InputStream`/`OutputStream`
   and `getStreamsToHost`. It also bans `Data(contentsOf:)` and `String(contentsOf:)`,
   because both accept web URLs. An `http://` string must not appear.

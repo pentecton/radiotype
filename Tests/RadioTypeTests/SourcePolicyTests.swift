@@ -14,8 +14,8 @@ final class SourcePolicyTests: XCTestCase {
     }
 
     private static let rules: [Rule] = [
-        Rule(name: "only the model download uses the network", pattern: #"URLSession|URLRequest"#,
-             allowedIn: ["ModelDownload.swift"]),
+        Rule(name: "only the model download and the update check use the network", pattern: #"URLSession|URLRequest"#,
+             allowedIn: ["ModelDownload.swift", "UpdateCheck.swift"]),
         Rule(name: "no other network API",
              pattern: #"NSURLConnection|NWConnection|CFSocket|CFStream|CFReadStream|CFWriteStream|\bsocket\s*\("#
                  + #"|getStreamsToHost|\b(Input|Output)Stream\b|http://"#
@@ -36,6 +36,12 @@ final class SourcePolicyTests: XCTestCase {
         Rule(name: "no file writes",
              pattern: #"write\(to|createFile|FileHandle\(forWriting|FileHandle\(forUpdating|\bfopen\b"#),
     ]
+
+    /// What UpdateCheck.swift must not name: a task that downloads or uploads, a call or a delegate that receives
+    /// a body, a closure that receives the answer, a request body, and any session settings of its own.
+    private static let updateCheckBans =
+        #"downloadTask|uploadTask|dataTask\(with:\s*[^)]*\)\s*\{|completionHandler:\s*[^@\s]|\.data\(|\.bytes\(|\.download\("#
+        + #"|\.upload\(|didReceive|URLSessionDataDelegate|httpBody|InputStream|URLSessionConfiguration|\.shared\b"#
 
     func testNoSourceBreaksARule() throws {
         let sources = try Self.sources()
@@ -62,6 +68,51 @@ final class SourcePolicyTests: XCTestCase {
         XCTAssertEqual(count(modelFile), 1, "\(found)")
         XCTAssertEqual(count(modelPage), 1, "\(found)")
         XCTAssertTrue(found.contains("https://pentecton.com"), "\(found)")
+    }
+
+    /// The update check asks with HEAD and reads one header of the answer. It holds no call that downloads, uploads
+    /// or reads a body, so a later change cannot make it fetch a file without a change of this test.
+    func testTheUpdateCheckReadsNoBody() throws {
+        let source = try XCTUnwrap(try Self.sources().first { $0.path == "UpdateCheck.swift" })
+        let hits = source.lines(matching: try NSRegularExpression(pattern: Self.updateCheckBans))
+        XCTAssert(hits.isEmpty, hits.joined(separator: "\n"))
+        let count = { (text: String) in source.text.components(separatedBy: text).count - 1 }
+        XCTAssertEqual(count(#"httpMethod = "HEAD""#), 1, "the request method is set once, to HEAD")
+        XCTAssertEqual(count("httpMethod"), 1, "no second request method")
+        // The session of the model download: no cookies, no cache, and headers that do not name the app or the Mac.
+        XCTAssertEqual(count("URLSession(configuration: downloadConfiguration(), "), 1)
+        XCTAssertEqual(count("URLSession("), 1, "no second session")
+    }
+
+    /// The names that `testTheUpdateCheckReadsNoBody` looks for do catch the usual ways to read a body, to get
+    /// the answer in a closure, or to use another session. Not every way: this is a check of names.
+    func testTheUpdateCheckRuleCatchesTheKnownWays() throws {
+        let regex = try NSRegularExpression(pattern: Self.updateCheckBans)
+        let caught = [
+            "session.downloadTask(with: request).resume()",
+            "session.uploadTask(with: request, from: data)",
+            "session.dataTask(with: request) { data, response, error in",
+            "session.dataTask(with: request, completionHandler: handle).resume()",
+            "let (data, response) = try await session.data(for: request)",
+            "let (bytes, response) = try await session.bytes(for: request)",
+            "func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {",
+            "final class UpdateCheck: NSObject, URLSessionDataDelegate {",
+            "request.httpBody = body",
+            "URLSession.shared.dataTask(with: request).resume()",
+            "let config = URLSessionConfiguration.default",
+            "let stream = InputStream(url: page)",
+        ]
+        for line in caught {
+            XCTAssertNotNil(regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), line)
+        }
+        let allowed = [
+            "session.dataTask(with: request).resume()",
+            "                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {",
+            "        completionHandler(nil)   // refused",
+        ]
+        for line in allowed {
+            XCTAssertNil(regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), line)
+        }
     }
 
     /// Production builds hold no logging. A logging call, or `import os`, sits only between a line that is exactly
@@ -124,7 +175,7 @@ final class SourcePolicyTests: XCTestCase {
         let known: Set = [
             "About.swift", "Indicator.swift", "IndicatorLayers.swift", "Microphone.swift", "ModelDownload.swift",
             "Permissions.swift", "Placement.swift", "Settings.swift", "SetupWindow.swift", "SoundOutput.swift",
-            "Trigger.swift", "Typist.swift", "Whisper.swift", "main.swift",
+            "Trigger.swift", "Typist.swift", "UpdateCheck.swift", "Whisper.swift", "main.swift",
         ]
         let paths = try Self.sources().map(\.path)
         XCTAssertEqual(Set(paths), known)
