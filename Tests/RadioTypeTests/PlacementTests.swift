@@ -36,7 +36,8 @@ final class PlacementTests: XCTestCase {
     }
 
     func testWingWidth() {
-        XCTAssertEqual(wingWidth(labelWidth: 60, notchWidth: 188), 130)
+        XCTAssertEqual(wingWidth(labelWidth: 0, notchWidth: 188), 51)   // no label: as wide as the voice bars need
+        XCTAssertEqual(wingWidth(labelWidth: 60, notchWidth: 188), 106)
         XCTAssertEqual(wingWidth(labelWidth: 99.2, notchWidth: 188), 146)
         XCTAssertEqual(wingWidth(labelWidth: 400, notchWidth: 188), 218)   // (640 − 16 − 188) / 2
     }

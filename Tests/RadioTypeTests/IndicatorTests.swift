@@ -49,6 +49,35 @@ final class IndicatorTests: XCTestCase {
         }
     }
 
+    /// Recording and transcribing show no word: the dot and bars, or the spinner and wave, say it. Hands-free keeps
+    /// its word, so the user knows that the next key press stops it.
+    func testOnlyRecordingAndTranscribingAreWithoutAWord() {
+        XCTAssertEqual(Indicator.State.listening.label, "")
+        XCTAssertEqual(Indicator.State.transcribing.label, "")
+        XCTAssertEqual(Indicator.State.handsFree.label, "Hands-free")
+        XCTAssertEqual(Indicator.State.starting.label, "Starting microphone")
+    }
+
+    /// Without a word, each wing is 51 pt wide (beside a 188 pt notch, the island is 290 pt), not 130 pt.
+    @MainActor func testRecordingAndTranscribingIslandsAreCompact() throws {
+        let notchRect = CGRect(x: 226, y: 0, width: 188, height: 32)
+        for state in [Indicator.State.listening, .transcribing] {
+            let layers = IslandLayers()
+            layers.root.frame = CGRect(x: 0, y: 0, width: 640, height: 32)
+            layers.reset(notch: notchRect, real: true)
+            layers.show(state, motion: false)
+            let image = try XCTUnwrap(render(layers.root, scale: 2))
+
+            let outside = IslandMetrics.minWing + IslandMetrics.shoulder + 1
+            for x in [notchRect.minX - outside - 20, notchRect.maxX + outside] {
+                let beyond = pixels(image, in: CGRect(x: x, y: 0, width: 20, height: 32), scale: 2)
+                XCTAssertTrue(beyond.allSatisfy { $0.a == 0 }, "\(state): wider than its wings")
+            }
+            let wing = pixels(image, in: CGRect(x: notchRect.minX - 40, y: 0, width: 40, height: 32), scale: 2)
+            XCTAssertTrue(wing.contains { $0.a > 247 && $0.r < 8 && $0.g < 8 && $0.b < 8 }, "\(state): no black wing")
+        }
+    }
+
     // MARK: - Helpers
 
     private struct Pixel { let r, g, b, a: UInt8 }
