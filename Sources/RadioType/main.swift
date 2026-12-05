@@ -178,11 +178,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let downloader = ModelDownload(model: Settings.model, directory: Settings.modelsDirectory)
         downloader.onProgress = { [weak self] received in self?.download = .downloading(received: received) }
-        downloader.onFinish = { [weak self] ok in
+        downloader.onFinish = { [weak self] result in
             guard let self else { return }
             self.downloader = nil
-            self.download = ok ? .idle : .failed
-            if ok { self.loadModel() }
+            switch result {
+            case .success:
+                self.download = .idle
+                self.loadModel()
+            case .failure:
+                self.download = .failed   // the reason is in the development log
+            }
         }
         self.downloader = downloader
         download = .downloading(received: 0)

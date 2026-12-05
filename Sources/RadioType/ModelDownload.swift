@@ -34,16 +34,70 @@ func downloadConfiguration() -> URLSessionConfiguration {
     return config
 }
 
+/// Why a download failed. The description holds codes only, never a path or text from the server, so it can
+/// go to a development log or a test report.
+enum DownloadFailure: Error, Equatable, CustomStringConvertible {
+    case httpStatus(Int)                      // the last answer was not 200 (a refused redirect ends here too)
+    case tooLarge                             // more bytes than the pinned size: stopped while downloading
+    case check(WhisperError)                  // the file failed its size or SHA-256 check
+    case cancelled                            // cancelled while the file was being checked
+    case file(domain: String, code: Int)      // the checked file could not be moved into place
+    case network(domain: String, code: Int)   // the connection failed
+    case noFile                               // the task ended without a file and without an error
+
+    var description: String {
+        switch self {
+        case .httpStatus(let status): return "HTTP \(status)"
+        case .tooLarge: return "more bytes than the pinned size"
+        case .check(let error): return "check failed: \(error)"
+        case .cancelled: return "cancelled"
+        case .file(let domain, let code): return "file error \(domain) \(code)"
+        case .network(let domain, let code): return "network error \(domain) \(code)"
+        case .noFile: return "no file"
+        }
+    }
+}
+
+/// The last step of a download: checks the file at `location` (HTTP 200, exact size, SHA-256) and moves it
+/// into `directory` only if it passes. `isRunning` is asked after the check, which takes a moment: a download
+/// cancelled meanwhile installs nothing. Apart from the delegate below, so tests can run it on local files.
+func installDownload(at location: URL, status: Int, model: Model, directory: URL,
+                     isRunning: () -> Bool) -> Result<URL, DownloadFailure> {
+    guard status == 200 else { return .failure(.httpStatus(status)) }
+
+    do {
+        _ = try readVerifiedModel(at: location, expected: model)
+    } catch let error as WhisperError {
+        return .failure(.check(error))
+    } catch {
+        return .failure(.file(domain: (error as NSError).domain, code: (error as NSError).code))
+    }
+    guard isRunning() else { return .failure(.cancelled) }
+
+    let destination = directory.appendingPathComponent(model.file)
+    do {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)   // a file that failed verification
+        }
+        try FileManager.default.moveItem(at: location, to: destination)
+    } catch {
+        return .failure(.file(domain: (error as NSError).domain, code: (error as NSError).code))
+    }
+    return .success(destination)
+}
+
 /// Downloads `model` into `directory`. The file is checked (HTTP 200, exact size, SHA-256) while it is
 /// still in a temporary location, and moved into place only if it passes.
 final class ModelDownload: NSObject, URLSessionDownloadDelegate {
     var onProgress: ((Int64) -> Void)?   // main thread; bytes received so far
-    var onFinish: ((Bool) -> Void)?      // main thread; true once the verified file is in place
+    /// Main thread, once: the installed file, or why nothing was installed.
+    var onFinish: ((Result<URL, DownloadFailure>) -> Void)?
 
     private let model: Model
     private let directory: URL
     private var session: URLSession?
-    private var succeeded = false
+    private var outcome: Result<URL, DownloadFailure>?   // set on the session's queue, read there too
 
     init(model: Model, directory: URL) {
         self.model = model
@@ -76,7 +130,10 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard totalBytesWritten <= Int64(model.size) else { return downloadTask.cancel() }
+        guard totalBytesWritten <= Int64(model.size) else {
+            outcome = .failure(.tooLarge)
+            return downloadTask.cancel()
+        }
 
         DispatchQueue.main.async { self.onProgress?(totalBytesWritten) }
     }
@@ -84,29 +141,16 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate {
     /// `location` is deleted when this returns, so the file is checked and moved here.
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
-        guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else { return }
-
-        do {
-            _ = try readVerifiedModel(at: location, expected: model)
-            guard downloadTask.state == .running else { return }   // cancelled while it was being checked
-
-            let destination = directory.appendingPathComponent(model.file)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)   // a file that failed verification
-            }
-            try FileManager.default.moveItem(at: location, to: destination)
-            succeeded = true
-        } catch {
-            devLog("download check failed \((error as NSError).domain) \((error as NSError).code)")
-        }
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        outcome = installDownload(at: location, status: status, model: model, directory: directory,
+                                  isRunning: { downloadTask.state == .running })
     }
 
+    /// The last call for the task. A reason found earlier wins over the error that it caused (a cancel).
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
-            devLog("download error \((error as NSError).domain) \((error as NSError).code)")
-        }
-        let succeeded = self.succeeded
-        DispatchQueue.main.async { self.onFinish?(succeeded) }
+        let result: Result<URL, DownloadFailure> = outcome ?? .failure(
+            error.map { .network(domain: ($0 as NSError).domain, code: ($0 as NSError).code) } ?? .noFile)
+        if case .failure(let failure) = result { devLog("download failed: \(failure)") }
+        DispatchQueue.main.async { self.onFinish?(result) }
     }
 }
