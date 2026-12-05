@@ -23,6 +23,7 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
 
     private let shape = CAShapeLayer()
     private let content = CALayer()   // everything but the outline; fades in once the outline has started to open
+    private let clip = CAShapeLayer()  // the content's mask: the outline's path, so nothing shows outside the black
     private let dot = CALayer()
     private let spinner = CAShapeLayer()
     private let warn = CALayer()
@@ -80,6 +81,7 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
 
         [dot, spinner, warn, label].forEach(content.addSublayer)
         bars.forEach(content.addSublayer)
+        content.mask = clip
         root.addSublayer(shape)
         root.addSublayer(content)
     }
@@ -92,9 +94,9 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
             isOpen = false
             shape.frame = root.bounds
             content.frame = root.bounds
-            shape.removeAllAnimations()
+            clip.frame = content.bounds
             content.removeAllAnimations()
-            shape.path = closedPath()
+            setOutline(closedPath(), animation: nil)
             content.opacity = 0
         }
     }
@@ -168,9 +170,8 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         guard motion else {
             quietly {
                 content.removeAllAnimations()
-                shape.removeAllAnimations()
                 content.opacity = 0
-                shape.path = to
+                setOutline(to, animation: nil)
             }
             return completion()
         }
@@ -192,8 +193,7 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         close.duration = 0.2
         close.fillMode = .backwards
         close.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        shape.add(close, forKey: "morph")
-        shape.path = to
+        setOutline(to, animation: close)
         CATransaction.commit()
     }
 
@@ -218,15 +218,23 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
 
     private func morph(to path: CGPath, spring: Bool) {
         let from = shape.presentation()?.path ?? shape.path
-        quietly { shape.path = path }
-        guard spring, let from else { return shape.removeAnimation(forKey: "morph") }
+        guard spring, let from else { return quietly { setOutline(path, animation: nil) } }
 
         let animation = CASpringAnimation(perceptualDuration: 0.3, bounce: 0.15)
         animation.keyPath = "path"
         animation.fromValue = from
         animation.toValue = path
         animation.duration = animation.settlingDuration
-        shape.add(animation, forKey: "morph")
+        quietly { setOutline(path, animation: animation) }
+    }
+
+    /// The black outline and the clip of the content always get the same path and the same animation, so the word,
+    /// glyph and bars never show outside the black while it opens, narrows or folds. Call with actions disabled.
+    private func setOutline(_ path: CGPath, animation: CAAnimation?) {
+        for layer in [shape, clip] {
+            if let animation { layer.add(animation, forKey: "morph") } else { layer.removeAnimation(forKey: "morph") }
+            layer.path = path
+        }
     }
 
     /// Glyph and label from the left wing's outer edge; bars against the right wing's outer edge.
