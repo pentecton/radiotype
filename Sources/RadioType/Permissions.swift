@@ -35,12 +35,26 @@ func modelStatusText(_ model: ModelState, _ download: DownloadState) -> String {
     }
 }
 
+/// The name System Settings gives the permission that lets the app see the trigger key and type the text. macOS 27.0
+/// renamed Accessibility, and macOS 27.3 renamed it again (the second name is as the 27.3 beta shows it). The link in
+/// `Settings.accessibilitySettings` opens the pane under every name.
+func controlPermissionName(_ version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion)
+    -> String {
+    switch (version.majorVersion, version.minorVersion) {
+    case (..<27, _): return "Accessibility"
+    case (27, ..<3): return "Device Control and Data Access"
+    default: return "System & App Protection Override"
+    }
+}
+
 /// The status line at the top of the menu: ready, the missing permission, or the state of the model.
 /// It says what is so ("Microphone is off"); the menu item under it is what the user can do about it.
-func menuTitle(_ block: BlockReason?, model: ModelState, download: DownloadState) -> String {
+/// `control`: the name of the permission that the trigger key and typing need, on this Mac.
+func menuTitle(_ block: BlockReason?, model: ModelState, download: DownloadState,
+               control: String = controlPermissionName()) -> String {
     switch block {
     case nil: return "Ready. Hold \(Settings.triggerKey.title) to dictate"
-    case .needsAccessibility: return "Accessibility is off"
+    case .needsAccessibility: return "\(control) is off"
     case .needsMicrophone: return "Microphone is off"
     default: return modelStatusText(model, download)
     }
@@ -84,7 +98,8 @@ func menuBarIcon() -> NSImage {
 }
 
 /// Why a key press could not start or finish a dictation, or why a dictation ended by itself. The island shows
-/// `label` for 1.5 s.
+/// `label` for 1.5 s. A label must fit the island's wing, so it never holds the permission's name, which is long on
+/// macOS 27: the menu's status line names it.
 enum BlockReason: Equatable {
     case loadingModel, noModel, modelFailedCheck, modelLoadFailed, needsMicrophone, needsAccessibility
     case secureInput, microphoneError, transcriptionFailed, typingFailed, noSpeech, timeLimit
@@ -96,7 +111,7 @@ enum BlockReason: Equatable {
         case .modelFailedCheck: return "Model failed check"
         case .modelLoadFailed: return "Couldn’t load model"
         case .needsMicrophone: return "Allow Microphone"
-        case .needsAccessibility: return "Allow Accessibility"
+        case .needsAccessibility: return "Allow in Settings"
         case .secureInput: return "Can’t type here"
         case .microphoneError: return "Microphone error"
         case .transcriptionFailed: return "Couldn’t transcribe"
@@ -142,12 +157,12 @@ func indicatorState(after result: TypeResult?) -> Indicator.State {
 }
 
 enum Permissions {
-    /// Needed to see the trigger key and to type the text.
+    /// Needed to see the trigger key and to type the text. System Settings names it `controlPermissionName()`.
     static var accessibility: Bool { AXIsProcessTrusted() }
 
     static var microphone: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
-    /// Shows the system prompt that points the user to Privacy & Security > Accessibility.
+    /// Shows the system prompt that points the user to the permission's pane in Privacy & Security.
     static func promptAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)

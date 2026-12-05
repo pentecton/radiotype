@@ -39,7 +39,9 @@ window shows "Processor" with an Intel chip, RadioType does not run on it.
    as the step is done:
    - Microphone: "Allow…" shows the system prompt.
    - Accessibility: "Open Settings…" opens Privacy & Security, Accessibility.
-     There, switch RadioType on.
+     There, switch RadioType on. On macOS 27 the window and System Settings
+     call this permission "Device Control and Data Access". On macOS 27.3 they
+     call it "System & App Protection Override".
    - Speech model: when you click "Download", the app downloads `ggml-large-v3-turbo-q5_0.bin`
      (574 MB, multilingual) from its pinned address. A progress bar shows the
      download, and the line under the bar shows that address. The app checks the file against its pinned size and SHA-256

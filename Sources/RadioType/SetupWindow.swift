@@ -72,8 +72,9 @@ private struct SetupView: View {
                         NSWorkspace.shared.open(Settings.microphoneSettings)
                     }
                 }
-                // The system prompt puts the app into the Accessibility list; the Settings pane is where it is switched on.
-                Step(symbol: "accessibility", title: "Accessibility", detail: "So the app can type the words for you.",
+                // The system prompt puts the app into the permission's list; the Settings pane is where it is switched on.
+                Step(symbol: "accessibility", title: controlPermissionName(),
+                     detail: "So the app can type the words for you.",
                      done: Permissions.accessibility, doneText: "Allowed", button: "Open Settings…") {
                     Permissions.promptAccessibility()
                     NSWorkspace.shared.open(Settings.accessibilitySettings)

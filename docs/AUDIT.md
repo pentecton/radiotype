@@ -53,7 +53,7 @@ Read the files in `Sources/RadioType/` in this order.
 | File | What it does |
 |---|---|
 | `Settings.swift` | The five stored settings (trigger key, language, double-tap for hands-free, press Return after typing, sound while dictating), the sound change in force during a dictation, the table of trigger keys, the one allowed model file with its size and SHA-256, and every link in the app, written out in full. |
-| `Permissions.swift` | Microphone and Accessibility status, the model status text, the menu's status line and its symbol, the menu bar icon, and the short reason that the island shows when a dictation cannot start or finish. |
+| `Permissions.swift` | Microphone and Accessibility status, the name that System Settings gives Accessibility on this macOS version, the model status text, the menu's status line and its symbol, the menu bar icon, and the short reason that the island shows when a dictation cannot start or finish. |
 | `ModelDownload.swift` | The only network code. It downloads the pinned model from Hugging Face. It follows redirects only to Hugging Face over HTTPS. It installs the file only if its size and SHA-256 match. |
 | `SetupWindow.swift` | The setup window, written in SwiftUI: Microphone, Accessibility and Speech model. A finished step shows a green tick in place of its button. |
 | `Trigger.swift` | Detects the held modifier key with a modifier-only monitor: key down (the microphone opens), a 150 ms hold threshold that tells a dictation from a tap (300 ms for a press within 0.4 s of a tap; a hold let go before 300 ms can still be a first tap, so slow taps still make a double-tap), a double-tap (two taps within 0.4 s) for hands-free mode, and a stuck-key watchdog. |
