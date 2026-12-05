@@ -120,7 +120,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(Settings.language, "auto")
         XCTAssertTrue(Settings.doubleTapHandsFree)
         XCTAssertFalse(Settings.pressReturn)
-        XCTAssertEqual(Settings.dictationSound, .unchanged)
+        XCTAssertEqual(Settings.dictationSound, .lower)
 
         Settings.triggerKey = .rightControl
         Settings.language = "de"
@@ -138,6 +138,9 @@ final class SettingsTests: XCTestCase {
         defaults.set("loud", forKey: "dictationSound")
         XCTAssertEqual(Settings.triggerKey, .rightOption)
         XCTAssertEqual(Settings.language, "auto")
+        XCTAssertEqual(Settings.dictationSound, .lower)
+
+        Settings.dictationSound = .unchanged   // a stored "Do Nothing" stays, although it is not the default
         XCTAssertEqual(Settings.dictationSound, .unchanged)
     }
 

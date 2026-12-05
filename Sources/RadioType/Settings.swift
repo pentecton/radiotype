@@ -150,10 +150,12 @@ enum Settings {
         set { UserDefaults.standard.set(newValue, forKey: "pressReturn") }
     }
 
-    /// Off ("Do Nothing") unless the user chose to lower or mute the sound while dictating.
+    /// "Lower Volume" unless the user chose "Mute" or "Do Nothing": music from the speakers is a common cause of
+    /// words that nobody said. Without a stored choice, this default applies, also to an installed copy that ran
+    /// an earlier version, where "Do Nothing" was the default.
     static var dictationSound: DictationSound {
         get {
-            UserDefaults.standard.string(forKey: "dictationSound").flatMap(DictationSound.init(rawValue:)) ?? .unchanged
+            UserDefaults.standard.string(forKey: "dictationSound").flatMap(DictationSound.init(rawValue:)) ?? .lower
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "dictationSound") }
     }
