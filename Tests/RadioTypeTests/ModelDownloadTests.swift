@@ -142,6 +142,22 @@ final class ModelDownloadTests: XCTestCase {
         }
     }
 
+    /// Only cancel() makes a download "cancelled". The task's state is not used: when the session's queue falls
+    /// behind a fast network, the task is already .completed when its file arrives (CI on 2026-12-05).
+    func testADownloadThatIsNotCancelledInstalls() throws {
+        let (downloaded, models) = try folder(downloaded: [1, 2, 3, 4])
+        let download = ModelDownload(model: tiny, directory: models)
+        XCTAssertEqual(download.install(at: downloaded, status: 200), .success(models.appendingPathComponent("tiny.bin")))
+    }
+
+    func testACancelledDownloadInstallsNothing() throws {
+        let (downloaded, models) = try folder(downloaded: [1, 2, 3, 4])
+        let download = ModelDownload(model: tiny, directory: models)
+        download.cancel()
+        XCTAssertEqual(download.install(at: downloaded, status: 200), .failure(.cancelled))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: models.appendingPathComponent("tiny.bin").path))
+    }
+
     func testAFileThatCannotBeMovedNamesTheError() throws {
         let (downloaded, models) = try folder(downloaded: [1, 2, 3, 4])
         try Data().write(to: models)   // a file where the models folder should be: the folder cannot be made
