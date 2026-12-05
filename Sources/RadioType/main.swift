@@ -285,21 +285,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingNumber += 1   // the tail's timer no longer ends it
         handsFree = true
         devLog("hands-free (continued)")
-        indicator.set(.handsFree)
+        showRecording()
     }
 
-    /// Key down: the microphone opens at once, so the first syllable is kept, but nothing shows until the hold is
-    /// confirmed. If anything would block the dictation, it stays closed and `startRecording` says why.
+    /// Key down: the microphone starts to open at once, so the first syllable is kept, but nothing shows until the
+    /// hold is confirmed. If anything would block the dictation, it stays closed and `startRecording` says why.
     private func openMicrophone() {
         guard phase == .idle, block(secureInput: IsSecureEventInputEnabled()) == nil else { return }
-        let started = ProcessInfo.processInfo.systemUptime
-        do {
-            try microphone.start()
-        } catch {
-            return   // startRecording tries again and reports the error
-        }
-        devLog(String(format: "microphone started in %.0f ms", (ProcessInfo.processInfo.systemUptime - started) * 1000))
+        startMicrophone()
         phase = .armed
+    }
+
+    /// Opens the microphone on its own queue: a slow input device must not hold up the key handling. Until it hears,
+    /// a confirmed hold shows "Starting microphone". A tap or a release before then closes it again.
+    private func startMicrophone() {
+        microphone.start { [weak self] error in self?.microphoneStarted(error) }
+    }
+
+    /// The microphone hears, or could not open. Not called after `microphone.stop()`.
+    private func microphoneStarted(_ error: Error?) {
+        if let error {
+            devLog("microphone error \((error as NSError).domain) \((error as NSError).code)")
+            if phase == .recording {   // the hold was confirmed while the microphone opened
+                handsFree = false
+                SoundOutput.restore()
+                indicator.set(.blocked(.microphoneError))
+            }
+            phase = .idle   // when armed, a confirmed hold tries again and reports the error
+            return
+        }
+        if phase == .recording { showRecording() }
+    }
+
+    /// The island of a running recording: "Starting microphone" until the microphone hears.
+    private func showRecording() {
+        indicator.set(!microphone.isLive ? .starting : handsFree ? .handsFree : .listening)
     }
 
     /// Released before the hold threshold: a tap, not a dictation. What the microphone heard is wiped, never
@@ -312,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Key held past the hold threshold, or a double-tap.
     private func startRecording(handsFree: Bool = false) {
-        if phase == .armed {   // the microphone has been listening since the key went down
+        if phase == .armed {   // the microphone has been opening, or listening, since the key went down
             beginRecording(handsFree: handsFree)
             return
         }
@@ -326,13 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
-        do {
-            try microphone.start()
-        } catch {
-            devLog("microphone error \((error as NSError).domain) \((error as NSError).code)")
-            indicator.set(.blocked(.microphoneError))
-            return
-        }
+        startMicrophone()
         beginRecording(handsFree: handsFree)
     }
 
@@ -342,7 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         phase = .recording
         self.handsFree = handsFree
         if handsFree { devLog("hands-free") }
-        indicator.set(handsFree ? .handsFree : .listening)
+        showRecording()
         SoundOutput.quiet(Settings.dictationSound)
     }
 

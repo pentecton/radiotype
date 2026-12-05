@@ -112,8 +112,8 @@ final class Trigger {
 
     private func handle(_ event: NSEvent) {
         let isDown = event.modifierFlags.rawValue & Settings.triggerKey.deviceMask != 0
-        // When the key moved, not when this handler runs: starting the microphone can hold up the main thread
-        // for a few hundred milliseconds, and a quick tap must not look like a hold because of that.
+        // When the key moved, not when this handler runs: the main thread can be busy for a moment, and a quick
+        // tap must not look like a hold because of that.
         // `timestamp` and `systemUptime` share one clock (time since boot).
         let outcome = detector.flagsChanged(isDown: isDown, at: event.timestamp)
         // which modifiers changed, as raw bits: key states only

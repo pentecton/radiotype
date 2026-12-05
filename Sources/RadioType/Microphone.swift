@@ -239,11 +239,81 @@ final class AudioResampler {
     }
 }
 
+/// One open input device, as `Microphone.start` opened it. Opened and closed only on the microphone's own queue.
+protocol AudioInput: AnyObject {
+    func close()
+}
+
+/// The default input through AVAudioEngine, as 16 kHz mono Float32. `samples` runs on the audio thread;
+/// `deviceChanged` on any thread.
+final class EngineInput: AudioInput {
+    private let engine: AVAudioEngine
+    private var observer: NSObjectProtocol?
+
+    private init(_ engine: AVAudioEngine) { self.engine = engine }
+
+    static func open(samples: @escaping ([Float]) -> Void, deviceChanged: @escaping () -> Void) throws -> AudioInput {
+        #if RT_DEV_LOG
+        // Development builds only: `defaults write com.pentecton.radiotype devMicrophoneDelay 3` makes every start
+        // 3 s slower, as slow as on the Mac of the first bug report.
+        Thread.sleep(forTimeInterval: UserDefaults.standard.double(forKey: "devMicrophoneDelay"))
+        #endif
+
+        let engine = AVAudioEngine()   // a fresh engine every time: it opens the input device as it is now
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        devLog("input \(AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown"), "
+               + "\(Int(format.sampleRate)) Hz, \(format.channelCount) ch")   // which device, never what it hears
+        guard let resampler = AudioResampler(from: format) else { throw MicrophoneError.invalidInputFormat }
+
+        // `format: nil` on purpose: an explicit format can raise an uncatchable Objective-C exception
+        // when the input device changes.
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in
+            let converted = resampler.convert(buffer)
+            if !converted.isEmpty { samples(converted) }
+        }
+
+        let opened = EngineInput(engine)
+        opened.observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { _ in deviceChanged() }
+
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            opened.close()
+            throw error
+        }
+        return opened
+    }
+
+    /// Releases the device: the engine goes when the last reference to this object does.
+    func close() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+}
+
 /// Captures the default input as 16 kHz mono Float32 into an in-memory buffer, which cuts a long recording into parts.
+/// Called on the main thread. The input opens and closes on a queue of its own: opening a device can take seconds
+/// (3.2 s on the Mac of the first bug report), and the key handling must not wait for it.
 final class Microphone {
+    typealias Open = (_ samples: @escaping ([Float]) -> Void, _ deviceChanged: @escaping () -> Void) throws
+        -> AudioInput
+
     var onLevel: ((Float) -> Void)?          // main thread, smoothed 0...1
     var onPartReady: (() -> Void)?           // main thread; the buffer cut a part off the recording: see takePart()
     var onDeviceChange: (() -> Void)?        // main thread; the input device changed, so the engine stopped
+
+    /// Main thread. True from the moment `start` calls back without an error until the next `stop()` or `start`.
+    private(set) var isLive = false
+
+    private let open: Open
+    private let queue = DispatchQueue(label: "RadioType.microphone")   // opens and closes the input, in order
+    private var input: AudioInput?   // used only on `queue`
 
     private let lock = NSLock()       // guards everything below it, never held across a main-queue call
     private var buffer = SampleBuffer()
@@ -251,46 +321,47 @@ final class Microphone {
     private var deviceChanged = false
     private var generation = 0        // bumped by start() and stop(); callbacks from an older recording are ignored
 
-    private var engine: AVAudioEngine?
-    private var configObserver: NSObjectProtocol?
+    init(open: @escaping Open = EngineInput.open) {
+        self.open = open
+    }
 
-    func start() throws {
-        _ = stop()   // a fresh engine every time; also releases any previous device
-
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        devLog("input \(AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown"), "
-               + "\(Int(format.sampleRate)) Hz, \(format.channelCount) ch")   // which device, never what it hears
-        guard let resampler = AudioResampler(from: format) else { throw MicrophoneError.invalidInputFormat }
+    /// Main thread. Returns at once; the input opens on the microphone's queue. `done` runs on the main thread, with
+    /// nil once the microphone hears or with the error, and never if `stop()` or another `start` comes first.
+    /// Samples count from the moment the input opens.
+    func start(_ done: @escaping (Error?) -> Void) {
+        Audio(stop()).wipe()   // closes the previous input first: the queue runs in order
 
         lock.lock()
-        _ = buffer.take()   // zero whatever a late callback left behind
         smoother = LevelSmoother()
         deviceChanged = false
         generation += 1
         let gen = generation
         lock.unlock()
 
-        // `format: nil` on purpose: an explicit format can raise an uncatchable Objective-C exception
-        // when the input device changes.
-        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] inBuf, _ in
-            guard let self else { return }
-            let samples = resampler.convert(inBuf)
-            if !samples.isEmpty { self.handle(samples, generation: gen) }
-        }
+        let asked = ProcessInfo.processInfo.systemUptime
+        queue.async { [self] in
+            // Stopped before its turn (quick taps while a slow device opens): never opened, so waits do not pile up.
+            guard isCurrent(gen) else { return }
 
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in self?.fireDeviceChange(generation: gen) }
+            let began = ProcessInfo.processInfo.systemUptime
+            let samples: ([Float]) -> Void = { [weak self] in self?.handle($0, generation: gen) }
+            let changed = { DispatchQueue.main.async { [weak self] in self?.fireDeviceChange(generation: gen) } }
+            var failure: Error?
+            do {
+                // A stop() from now on queues a close behind this block, and that close finds the input here.
+                input = try self.open(samples, changed)
+            } catch {
+                failure = error
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            devLog(String(format: "microphone %@ in %.0f ms (%.0f ms waiting for the queue)",
+                          failure == nil ? "started" : "failed", (now - began) * 1000, (began - asked) * 1000))
 
-        self.engine = engine
-        do {
-            engine.prepare()
-            try engine.start()
-        } catch {
-            _ = stop()   // removes the tap and the observer, and zeroes the buffer
-            throw error
+            DispatchQueue.main.async { [self] in
+                guard isCurrent(gen) else { return }
+                isLive = failure == nil
+                done(failure)
+            }
         }
     }
 
@@ -302,27 +373,27 @@ final class Microphone {
         return buffer.takePart()
     }
 
-    /// Safe to call when not running (returns []). Returns the parts not taken yet, oldest first, then the rest.
+    /// Main thread. Safe to call when not running (returns []). Returns the parts not taken yet, oldest first, then
+    /// the rest. Returns at once: the input closes on the microphone's queue, after a start that is still running.
     func stop() -> [Float] {
-        removeConfigObserver()
-
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
-        engine = nil   // discarded so the input device is released
+        isLive = false
 
         lock.lock()
-        generation += 1   // late tap callbacks and queued main-queue blocks now see a mismatch
+        generation += 1   // late tap callbacks, a running start and queued main-queue blocks now see a mismatch
         let samples = buffer.take()
         lock.unlock()
 
+        queue.async { [self] in
+            input?.close()
+            input = nil   // discarded so the input device is released
+        }
         return samples
     }
 
-    private func removeConfigObserver() {
-        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-        configObserver = nil
+    private func isCurrent(_ gen: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return gen == generation
     }
 
     /// Audio thread.
