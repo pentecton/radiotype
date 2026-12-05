@@ -10,8 +10,8 @@ This file tells you three things:
 
 - macOS: the microphone, the Accessibility and event APIs, Gatekeeper and the
   permission system.
-- whisper.cpp at one commit: `d1be6fde11ac6e0407606b4e42fe72d34add8037`
-  (tag v1.9.5). It is a git submodule in `Vendor/whisper.cpp`.
+- whisper.cpp at one commit, `WHISPER_COMMIT` in `scripts/config.sh`. It is a
+  git submodule in `Vendor/whisper.cpp`.
   `scripts/build-whisper.sh` compiles it from source with these settings:
   - Into an empty build directory.
   - With whisper.cpp's own use of ccache switched off.
@@ -22,9 +22,9 @@ This file tells you three things:
   script and the compiler. zizmor (`scripts/zizmor.sh`) keeps caches out of
   `release.yml`.
 
-  whisper.cpp is C and C++ code. The Swift checks below do not cover it. Since
-  version 1.2.0 the app also runs `src/parakeet.cpp` from the same pinned
-  whisper.cpp, for the Parakeet model.
+  whisper.cpp is C and C++ code. The Swift checks below do not cover it. The app
+  also runs `src/parakeet.cpp` from the same pinned whisper.cpp, for the
+  Parakeet model.
 - The model file, with a pinned size and SHA-256 (see below). The app knows two
   model files, Parakeet and Whisper, and keeps only the one in use. whisper.cpp
   (or parakeet.cpp, for Parakeet) parses the file, so a malformed file is an attack surface. The checks keep
@@ -131,7 +131,7 @@ update. It does not send reports.
   your browser. That address is the fixed one, not one from the answer.
 - A check that fails stays silent. The About window shows when the app last
   got an answer. "Check Now" in that window checks at once.
-- The app stores five values in its preferences: the switch, that the setup
+- The app stores these values in its preferences: the switch, that the setup
   window showed it, the times of the last attempt and the last answer, and
   the latest version number.
 - The redirect is not a documented API of GitHub. A test asks GitHub in CI
@@ -211,7 +211,7 @@ in full.
 - An `https://` string, a `URL(string:)` or a `Model(` in any file other than
   `Settings.swift`. Thus the downloader can fetch only the two models that
   `Settings.swift` names.
-- In `Settings.swift`, any `https://` address other than these five: the file
+- In `Settings.swift`, any `https://` address other than these: the file
   and the page of each model, at a pinned commit of its repository on Hugging
   Face, and the website of the author, `https://pentecton.com`.
 - In every file, `ModelDownload.swift` and `UpdateCheck.swift` included:
@@ -247,19 +247,23 @@ in full.
 - A `Package.resolved` file.
 - A `Sources/CWhisper/shim.h` whose content is anything other than
   `#include <whisper.h>` and `#include <parakeet.h>`.
-- A Swift source that the test does not name (it names all sixteen), two
-  sources with one name, or a symbolic link among them.
+- A Swift source that the test does not name, two sources with one name, or
+  a symbolic link among them.
 
 `bundle.sh` and `build-whisper.sh` stop the build if `Vendor/whisper.cpp` is
 missing, at another commit or with local changes.
 
 You can check these other properties by reading the code:
 
-- The app's code writes eleven `UserDefaults` keys: the five values of the
-  update check (see "The update check" above) and six more (trigger key, language,
-  double-tap for hands-free, press Return after typing, sound while dictating,
-  and the sound change in force during a dictation, so the next launch can undo
-  it after a crash) and one file. The file is the downloaded model. The app moves it into
+- The app's code writes `UserDefaults` keys only for these values:
+  - The values of the update check (see "The update check" above).
+  - The settings: trigger key, language, double-tap for hands-free, press
+    Return after typing, sound while dictating, and the speech model.
+  - Whether the app offered Parakeet to a Whisper user.
+  - The sound change in force during a dictation, so the next launch can undo
+    it after a crash.
+
+  The app's code writes one file, the downloaded model. The app moves it into
   `~/Library/Application Support/RadioType/models/` only after it passed the
   size and SHA-256 checks.
 
@@ -428,7 +432,7 @@ What protects the Developer ID key:
 
 What you trust in addition, and the limits:
 
-- GitHub: its runners, its release and attestation services, and the five
+- GitHub: its runners, its release and attestation services, and the
   actions that the workflows use (`actions/checkout`, `upload-artifact`,
   `download-artifact`, `attest`, and `cache` in `ci.yml` only). zizmor
   (`scripts/zizmor.sh`) checks that each one is pinned to a full commit and
@@ -479,30 +483,22 @@ codesign -dvv RadioType.app                                            # the sig
   `shasum -a 256 -c RadioType-macos-arm64.zip.sha256`. This check tells you that the
   download is complete. It does not tell you who made the file.
 
-The pinned model hashes:
+`Sources/RadioType/Settings.swift` pins the size, the SHA-256 and the
+Hugging Face commit of each model file. The app does not load another model
+file. The About window shows the SHA-256 of the model in use. The tests pin a
+second, smaller model in `Tests/RadioTypeTests/WhisperTests.swift`. The app
+never loads that model.
 
-```
-ggml-parakeet-tdt-0.6b-v3-q8_0.bin  4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
-ggml-large-v3-turbo-q5_0.bin        394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
-```
-
-They appear in `Sources/RadioType/Settings.swift`. The app does not load
-another model file. The tests pin a second, smaller model in
-`Tests/RadioTypeTests/WhisperTests.swift`. The app never loads that model.
-Check an installed file yourself:
+Check an installed file yourself, and compare the result with `Settings.swift`:
 
 ```
 shasum -a 256 ~/Library/Application\ Support/RadioType/models/*.bin
 ```
 
-`Settings.swift` pins the downloads to commit
-`35156454d1a39de06863303dd209fd2bed6ee079` of `ggml-org/parakeet-GGUF` and commit
-`5359861c739e955e79d9a303bcbc70fb988958b1` of `ggerganov/whisper.cpp` on Hugging Face.
-
 The whisper.cpp commit:
 
 ```
-git -C Vendor/whisper.cpp rev-parse HEAD     # must print d1be6fde11ac6e0407606b4e42fe72d34add8037
+git -C Vendor/whisper.cpp rev-parse HEAD     # must print WHISPER_COMMIT from scripts/config.sh
 git submodule status                          # a leading + or - means it is not the committed pin
 ```
 

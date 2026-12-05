@@ -52,7 +52,7 @@ Read the files in `Sources/RadioType/` in this order.
 
 | File | What it does |
 |---|---|
-| `Settings.swift` | The five stored settings (trigger key, language, double-tap for hands-free, press Return after typing, sound while dictating), the chosen speech model and whether Parakeet was offered once to a Whisper user, the stored values of the update check, the sound change in force during a dictation, the table of trigger keys, the two allowed model files (Parakeet and Whisper) with their sizes and SHA-256, the rule that picks the model at the first launch after an update, and every link in the app, written out in full. |
+| `Settings.swift` | The stored settings (trigger key, language, double-tap for hands-free, press Return after typing, sound while dictating), the chosen speech model and whether Parakeet was offered once to a Whisper user, the stored values of the update check, the sound change in force during a dictation, the table of trigger keys, the two allowed model files (Parakeet and Whisper) with their sizes and SHA-256, the rule that picks the model at the first launch after an update, and every link in the app, written out in full. |
 | `Permissions.swift` | Microphone and Accessibility status, the name that System Settings gives Accessibility on this macOS version, the model status text, the titles of the Speech Model and Spoken Language menus, the menu's status line and its symbol, the menu bar icon with its dot for a newer version, and the short reason that the island shows when a dictation cannot start or finish. |
 | `ModelDownload.swift` | The network code of the model download. It downloads the pinned model from Hugging Face. It follows redirects only to Hugging Face over HTTPS. It installs the file only if its size and SHA-256 match. |
 | `UpdateCheck.swift` | The network code of the update check, and its rules. One `HEAD` request for the latest-release page of the project. It does not follow the redirect and reads only its address. It accepts only a `302` to a tag `v<version>` of the same project. It also holds when a check is due (once a day, with the switch on, after the setup window showed the switch) and what the app knows about updates. It does not download anything. |
@@ -100,7 +100,7 @@ the upload. It fails on any hit. It matches names line by line, comments
 included. Thus it catches these names, but not every other way to reach the
 same API. The rules:
 
-- `Sources/RadioType/` holds exactly the sixteen files that the test names,
+- `Sources/RadioType/` holds exactly the files that the test names,
   each a plain file, and two files do not share a name. A new file, a symbolic link or
   any other kind of file fails the test. Thus a new file is a change to the
   test as well, and shows in review. The exceptions below (the network in
@@ -117,7 +117,7 @@ same API. The rules:
 - Links are only in `Settings.swift`, written out in full. Another file cannot hold an
   `https://` string, a `URL(string:)` or a `Model(`, so the downloader can
   fetch only the two models that `Settings.swift` names. `Settings.swift` holds
-  exactly five addresses: the file and the page of each model at a pinned commit
+  only these addresses: the file and the page of each model at a pinned commit
   of its repository on Hugging Face, and the author's website,
   `https://pentecton.com`. Any other address fails the check.
 - The check bans other network APIs in every file, those two files included. It bans
@@ -175,10 +175,8 @@ also runs locally on Linux, as `make workflows`). It fails on any of these:
 - A cache in `release.yml`. A release compiles everything on a fresh machine.
 
 These are checks on the Swift source. They do not cover whisper.cpp. That
-library is C and C++ code, and the project trusts it at its pinned commit. Since
-version 1.2.0 this includes `src/parakeet.cpp` (about 3,900 lines), which runs
-the Parakeet model. The
-checks are also not a sandbox. See [SECURITY.md](../SECURITY.md).
+library is C and C++ code, and the project trusts it at its pinned commit. This
+includes `src/parakeet.cpp`, which runs the Parakeet model. The checks are also not a sandbox. See [SECURITY.md](../SECURITY.md).
 
 ## Releasing (maintainers)
 
