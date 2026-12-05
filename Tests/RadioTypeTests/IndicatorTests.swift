@@ -24,7 +24,8 @@ final class IndicatorTests: XCTestCase {
     @MainActor func testOpenIslandDrawsNothingInsideTheNotch() throws {
         let notchRect = CGRect(x: 226, y: 0, width: 188, height: 32)
         let states: [(String, Indicator.State)] = [
-            ("recording", .listening), ("hands-free", .handsFree), ("transcribing", .transcribing),
+            ("starting", .starting), ("recording", .listening), ("hands-free", .handsFree),
+            ("transcribing", .transcribing),
             ("blocked", .blocked(.secureInput)), ("loading", .blocked(.loadingModel)),
         ]
         for (name, state) in states {

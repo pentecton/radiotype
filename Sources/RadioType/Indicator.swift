@@ -4,11 +4,25 @@ import AppKit
 /// Main thread only. It never takes focus, never intercepts clicks and never shows what was said; it is not in the
 /// Dock or the app switcher.
 @MainActor final class Indicator {
+    /// `starting`: the hold is confirmed, but the microphone does not hear yet (a slow input device). It turns
+    /// into `listening` or `handsFree` once the microphone hears.
     enum State: Equatable {
-        case hidden, listening, handsFree, transcribing, blocked(BlockReason)
+        case hidden, starting, listening, handsFree, transcribing, blocked(BlockReason)
 
         var isBlocked: Bool { if case .blocked = self { return true } else { return false } }
         var isRecording: Bool { self == .listening || self == .handsFree }
+
+        /// The text in the left wing.
+        var label: String {
+            switch self {
+            case .hidden: return ""
+            case .starting: return "Starting microphone"
+            case .listening: return "Recording"
+            case .handsFree: return "Hands-free"
+            case .transcribing: return "Transcribing"
+            case .blocked(let reason): return reason.label
+            }
+        }
     }
 
     private(set) var state = State.hidden

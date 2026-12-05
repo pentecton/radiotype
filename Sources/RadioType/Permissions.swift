@@ -77,8 +77,8 @@ func menuNeedsSetup(_ block: BlockReason?) -> Bool {
     block != nil && block != .loadingModel
 }
 
-/// `armed`: the trigger key is down and the microphone is open, but the hold (150 ms; 300 ms right after a tap) is
-/// not confirmed yet, so nothing shows; a tap ends it and wipes what was heard.
+/// `armed`: the trigger key is down and the microphone opens or is open, but the hold (150 ms; 300 ms right after a
+/// tap) is not confirmed yet, so nothing shows; a tap ends it and wipes what was heard.
 enum Phase { case idle, armed, recording, transcribing }
 
 /// The menu bar icon: a five-bar voice waveform, 18 × 18 pt, 2 pt bars 6/10/14/10/6 pt tall. A template image, so

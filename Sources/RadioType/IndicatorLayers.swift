@@ -101,28 +101,22 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
 
     /// Opens to `state`, or moves to it when already open. `motion` is false under Reduce Motion.
     func show(_ state: Indicator.State, motion: Bool) {
-        let text: String
-        switch state {
-        case .hidden: return
-        case .listening: text = "Recording"
-        case .handsFree: text = "Hands-free"
-        case .transcribing: text = "Transcribing"
-        case .blocked(let reason): text = reason.label
-        }
+        guard state != .hidden else { return }
+        let text = state.label
 
         let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
         let opening = !isOpen
         stopMotion()
 
         quietly {
-            let busy = state == .transcribing || state == .blocked(.loadingModel)
+            let busy = state == .transcribing || state == .starting || state == .blocked(.loadingModel)
             dot.isHidden = !state.isRecording
             dot.transform = CATransform3DIdentity
             spinner.isHidden = !busy
             spinner.strokeColor = state == .transcribing ? blue : grey
             warn.isHidden = !state.isBlocked || busy
             bars.forEach {
-                $0.isHidden = state.isBlocked
+                $0.isHidden = state.isBlocked || state == .starting
                 $0.backgroundColor = state == .transcribing ? blue : red
             }
             if label.string as? String != text {
