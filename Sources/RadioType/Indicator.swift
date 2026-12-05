@@ -4,26 +4,32 @@ import AppKit
 /// Main thread only. It never takes focus, never intercepts clicks and never shows what was said; it is not in the
 /// Dock or the app switcher.
 @MainActor final class Indicator {
-    /// `starting`: the hold is confirmed, but the microphone does not hear yet (a slow input device). It turns
-    /// into `listening` or `handsFree` once the microphone hears.
+    /// `starting`: the hold is confirmed, but the microphone does not hear yet. Most microphones hear within a
+    /// tenth of a second, so it shows no word, only the grey spinner: a word would flash past unread. After 1 s
+    /// (`slowStartDelay`) without sound it becomes `startingSlowly`, which says why the wait (a slow input device,
+    /// such as a Bluetooth headset). Either turns into `listening` or `handsFree` once the microphone hears.
     enum State: Equatable {
-        case hidden, starting, listening, handsFree, transcribing, blocked(BlockReason)
+        case hidden, starting, startingSlowly, listening, handsFree, transcribing, blocked(BlockReason)
 
         var isBlocked: Bool { if case .blocked = self { return true } else { return false } }
         var isRecording: Bool { self == .listening || self == .handsFree }
+        var isStarting: Bool { self == .starting || self == .startingSlowly }
 
         /// The text in the left wing. None while recording or transcribing: the red dot and bars, or the blue
         /// spinner and wave, say it, and the island stays small. Hands-free keeps its word, so the user knows that
         /// the next key press stops it.
         var label: String {
             switch self {
-            case .hidden, .listening, .transcribing: return ""
-            case .starting: return "Starting microphone"
+            case .hidden, .starting, .listening, .transcribing: return ""
+            case .startingSlowly: return "Starting microphone"
             case .handsFree: return "Hands-free"
             case .blocked(let reason): return reason.label
             }
         }
     }
+
+    /// How long `starting` waits for sound before it shows its word.
+    static let slowStartDelay: TimeInterval = 1
 
     private(set) var state = State.hidden
     private let layers = IslandLayers()

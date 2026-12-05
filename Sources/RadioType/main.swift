@@ -331,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Opens the microphone on its own queue: a slow input device must not hold up the key handling. Until it hears,
-    /// a confirmed hold shows "Starting microphone". A tap or a release before then closes it again.
+    /// a confirmed hold shows the island as `starting`. A tap or a release before then closes it again.
     private func startMicrophone() {
         microphone.start { [weak self] error in self?.microphoneStarted(error) }
     }
@@ -351,9 +351,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if phase == .recording { showRecording() }
     }
 
-    /// The island of a running recording: "Starting microphone" until the microphone hears.
+    /// The island of a running recording: `starting` until the microphone hears, with the word "Starting
+    /// microphone" only if that takes longer than `Indicator.slowStartDelay`.
     private func showRecording() {
-        indicator.set(!microphone.isLive ? .starting : handsFree ? .handsFree : .listening)
+        guard !microphone.isLive else { return indicator.set(handsFree ? .handsFree : .listening) }
+        indicator.set(.starting)
+        let number = recordingNumber
+        DispatchQueue.main.asyncAfter(deadline: .now() + Indicator.slowStartDelay) { [weak self] in
+            // Only this recording, only while it waits: once the microphone hears, microphoneStarted shows it.
+            guard let self, self.recordingNumber == number, self.phase == .recording, !self.microphone.isLive,
+                  self.indicator.state == .starting else { return }
+            self.indicator.set(.startingSlowly)
+        }
     }
 
     /// Released before the hold threshold: a tap, not a dictation. What the microphone heard is wiped, never

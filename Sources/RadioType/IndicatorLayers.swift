@@ -111,14 +111,14 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         stopMotion()
 
         quietly {
-            let busy = state == .transcribing || state == .starting || state == .blocked(.loadingModel)
+            let busy = state == .transcribing || state.isStarting || state == .blocked(.loadingModel)
             dot.isHidden = !state.isRecording
             dot.transform = CATransform3DIdentity
             spinner.isHidden = !busy
             spinner.strokeColor = state == .transcribing ? blue : grey
             warn.isHidden = !state.isBlocked || busy
             bars.forEach {
-                $0.isHidden = state.isBlocked || state == .starting
+                $0.isHidden = state.isBlocked || state.isStarting
                 $0.backgroundColor = state == .transcribing ? blue : red
             }
             if label.string as? String != text {

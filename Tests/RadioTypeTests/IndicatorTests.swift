@@ -24,7 +24,8 @@ final class IndicatorTests: XCTestCase {
     @MainActor func testOpenIslandDrawsNothingInsideTheNotch() throws {
         let notchRect = CGRect(x: 226, y: 0, width: 188, height: 32)
         let states: [(String, Indicator.State)] = [
-            ("starting", .starting), ("recording", .listening), ("hands-free", .handsFree),
+            ("starting", .starting), ("starting slowly", .startingSlowly), ("recording", .listening),
+            ("hands-free", .handsFree),
             ("transcribing", .transcribing),
             ("blocked", .blocked(.secureInput)), ("loading", .blocked(.loadingModel)),
         ]
@@ -50,18 +51,21 @@ final class IndicatorTests: XCTestCase {
     }
 
     /// Recording and transcribing show no word: the dot and bars, or the spinner and wave, say it. Hands-free keeps
-    /// its word, so the user knows that the next key press stops it.
+    /// its word, so the user knows that the next key press stops it. A microphone that starts shows no word either,
+    /// as it usually hears within a tenth of a second; only a slow one (after `slowStartDelay`) says why the wait.
     func testOnlyRecordingAndTranscribingAreWithoutAWord() {
+        XCTAssertEqual(Indicator.State.starting.label, "")
+        XCTAssertEqual(Indicator.slowStartDelay, 1)
         XCTAssertEqual(Indicator.State.listening.label, "")
         XCTAssertEqual(Indicator.State.transcribing.label, "")
         XCTAssertEqual(Indicator.State.handsFree.label, "Hands-free")
-        XCTAssertEqual(Indicator.State.starting.label, "Starting microphone")
+        XCTAssertEqual(Indicator.State.startingSlowly.label, "Starting microphone")
     }
 
     /// Without a word, each wing is 51 pt wide (beside a 188 pt notch, the island is 290 pt), not 130 pt.
     @MainActor func testRecordingAndTranscribingIslandsAreCompact() throws {
         let notchRect = CGRect(x: 226, y: 0, width: 188, height: 32)
-        for state in [Indicator.State.listening, .transcribing] {
+        for state in [Indicator.State.starting, .listening, .transcribing] {
             let layers = IslandLayers()
             layers.root.frame = CGRect(x: 0, y: 0, width: 640, height: 32)
             layers.reset(notch: notchRect, real: true)
@@ -111,7 +115,7 @@ final class IndicatorTests: XCTestCase {
         }
 
         assertFollows("closed")
-        layers.show(.starting, motion: true)                 // a quick double-tap opens on the widest word
+        layers.show(.startingSlowly, motion: true)           // a slow microphone opens on the widest word
         assertFollows("opening")
         layers.show(.handsFree, motion: true)                // the microphone hears: the island narrows
         assertFollows("narrowing")
