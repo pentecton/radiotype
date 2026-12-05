@@ -3,12 +3,46 @@ import XCTest
 
 final class PermissionsTests: XCTestCase {
     func testMenuTitles() {
-        XCTAssertEqual(menuTitle(.needsAccessibility, model: .missing, download: .idle), "Accessibility is off")
+        XCTAssertEqual(menuTitle(.needsAccessibility, model: .missing, download: .idle, control: "Accessibility"),
+                       "Accessibility is off")
+        XCTAssertEqual(menuTitle(.needsAccessibility, model: .missing, download: .idle,
+                                 control: "Device Control and Data Access"),
+                       "Device Control and Data Access is off")
         XCTAssertEqual(menuTitle(.needsMicrophone, model: .missing, download: .idle), "Microphone is off")
         XCTAssertEqual(menuTitle(.loadingModel, model: .loading, download: .idle), "Loading model…")
         XCTAssertEqual(menuTitle(.noModel, model: .missing, download: .failed), "Model download failed")
         XCTAssertEqual(menuTitle(nil, model: .ready, download: .idle),
                        "Ready. Hold \(Settings.triggerKey.title) to dictate")
+    }
+
+    /// The name System Settings gives the permission that lets the app see the trigger key and type: it changed
+    /// in macOS 27.0 and again in 27.3.
+    func testControlPermissionNamePerMacOSVersion() {
+        func name(_ major: Int, _ minor: Int) -> String {
+            controlPermissionName(OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0))
+        }
+        XCTAssertEqual(name(15, 0), "Accessibility")
+        XCTAssertEqual(name(26, 7), "Accessibility")
+        XCTAssertEqual(name(27, 0), "Device Control and Data Access")
+        XCTAssertEqual(name(27, 2), "Device Control and Data Access")
+        XCTAssertEqual(name(27, 3), "System & App Protection Override")
+        XCTAssertEqual(name(28, 0), "System & App Protection Override")
+    }
+
+    /// The island's label must fit its wing beside the widest notch (about 200 pt), or the text is cut off.
+    func testEveryIslandLabelFitsTheWing() {
+        let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let m = IslandMetrics.self
+        let room = (m.panelWidth - 2 * m.shoulder - 200) / 2 - m.wingInset - m.glyph - m.gap - m.notchGap
+        let reasons: [BlockReason] = [.loadingModel, .noModel, .modelFailedCheck, .modelLoadFailed, .needsMicrophone,
+                                      .needsAccessibility, .secureInput, .microphoneError, .transcriptionFailed,
+                                      .typingFailed, .noSpeech, .timeLimit]
+        for reason in reasons {
+            let width = ceil((reason.label as NSString).size(withAttributes: [.font: font]).width)
+            XCTAssertLessThanOrEqual(width, room, reason.label)
+        }
+        // The same on every macOS: the permission's own name is too long for the island.
+        XCTAssertEqual(BlockReason.needsAccessibility.label, "Allow in Settings")
     }
 
     /// Green when ready, grey while busy, orange when the user is needed. A misspelt SF Symbol draws nothing.

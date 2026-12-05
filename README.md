@@ -175,7 +175,8 @@ At the first launch, a setup window asks for three things:
 
 1. **Microphone** access.
 2. **Accessibility** access. The app needs it to see the trigger key and to
-   type the text.
+   type the text. macOS 27 names it "Device Control and Data Access", and
+   macOS 27.3 names it "System & App Protection Override".
 3. **The speech model** (574 MB). The app downloads the file and checks it
    against its pinned SHA-256.
 
