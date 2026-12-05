@@ -1,7 +1,10 @@
 // swift-tools-version:5.9
 import PackageDescription
 
-let inc: [SwiftSetting] = [.unsafeFlags(["-Xcc", "-I.build/whisper/include"])]
+// scripts/build-whisper.sh installs whisper.cpp here. The paths must be absolute: the Swift Build system
+// (the default of `swift build` and `swift test` from Xcode 27) runs the compiler in another directory.
+let whisper = Context.packageDirectory + "/.build/whisper"
+let inc: [SwiftSetting] = [.unsafeFlags(["-Xcc", "-I" + whisper + "/include"])]
 
 let package = Package(
     name: "RadioType",
@@ -13,7 +16,7 @@ let package = Package(
         .executableTarget(
             name: "RadioType", dependencies: ["CWhisper"], swiftSettings: inc,
             linkerSettings: [
-                .unsafeFlags(["-L.build/whisper/lib"]),
+                .unsafeFlags(["-L" + whisper + "/lib"]),
                 .linkedLibrary("whisper"), .linkedLibrary("ggml"), .linkedLibrary("ggml-base"),
                 .linkedLibrary("ggml-cpu"), .linkedLibrary("ggml-metal"), .linkedLibrary("ggml-blas"),
                 .linkedLibrary("c++"),
