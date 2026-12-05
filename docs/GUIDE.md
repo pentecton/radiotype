@@ -20,7 +20,7 @@ This guide holds the details that the [README](../README.md) leaves out:
 | Chip | Apple M1 or later: every M1, M2, M3 and M4 chip and newer, including Pro, Max and Ultra. |
 | Intel Macs | Not supported. The app is built for arm64 only. Rosetta does not help, because Rosetta runs Intel apps on Apple Silicon, not Apple Silicon apps on Intel. |
 | macOS | 15 (Sequoia) or newer. Every Apple Silicon Mac can run macOS 15. The app is tested on macOS 26. On macOS 15, an automatic check confirms only that each build starts. |
-| Disk space | About 600 MB for the speech model. |
+| Disk space | About 700 MB for the speech model. During a switch of model, both files are on disk for a moment. |
 | Notch | Not needed. MacBook Air (M2 and later) and MacBook Pro 14-inch and 16-inch have a notch. On other Macs and on external displays, the island unfolds from the top centre of the screen. |
 
 To check your Mac, open the Apple menu and choose About This Mac. If the
@@ -42,8 +42,9 @@ window shows "Processor" with an Intel chip, RadioType does not run on it.
      There, switch RadioType on. On macOS 27 the window and System Settings
      call this permission "Device Control and Data Access". On macOS 27.3 they
      call it "System & App Protection Override".
-   - Speech model: when you click "Download", the app downloads `ggml-large-v3-turbo-q5_0.bin`
-     (574 MB, multilingual) from its pinned address. A progress bar shows the
+   - Speech model: choose Parakeet (668 MB, faster, 25 European languages; selected)
+     or Whisper (574 MB, slower, 99 languages). When you click "Download", the app
+     downloads that model from its pinned address. A progress bar shows the
      download, and the line under the bar shows that address. The app checks the file against its pinned size and SHA-256
      before it moves the file into `~/Library/Application Support/RadioType/models/`.
 
@@ -93,9 +94,10 @@ as the recording stops. If you move the volume or unmute during a dictation,
 RadioType leaves your setting as it is. If the app quits unexpectedly while
 the sound is lowered, it puts the sound back at the next launch.
 
-RadioType detects the language you speak in each recording. If it guesses
-wrong, often with short phrases or an accent, set your language under
-Spoken Language in the menu. RadioType writes what you say in the language
+RadioType detects the language you speak in each recording. With Whisper, if
+it guesses wrong, often with short phrases or an accent, set your language under
+Spoken Language in the menu. With Parakeet, the model always detects the
+language itself, and the menu shows "Spoken Language: Detected by the model". RadioType writes what you say in the language
 you say it. It does not translate.
 
 ## Updates
@@ -118,7 +120,7 @@ To update it, download the new version.
   with the daily check switched off. If a check does not get an answer, the
   app shows that only here.
 - Version 1.0.0 does not contain this check.
-- The same window shows the name of the speech model and its SHA-256. A link
+- The same window shows the file of the speech model in use, its SHA-256 and who made it. A link
   opens the page of that file on Hugging Face, which shows the same SHA-256.
   The window also names the author, with a link to pentecton.com.
 - With Homebrew, `brew upgrade radiotype` installs a new release. Homebrew makes the
@@ -160,8 +162,32 @@ release of the key may also open the emoji picker or change the input source.
 
 ## Which model
 
-The app downloads and loads one model: large-v3-turbo (574 MB, multilingual).
-You cannot pick another model. The app does not load another model file.
+The app knows two models. It keeps one on disk and loads it.
+
+| | Parakeet (default) | Whisper |
+|---|---|---|
+| Model | Parakeet TDT 0.6B v3 by NVIDIA, 8-bit | large-v3-turbo by OpenAI, 5-bit |
+| Size | 668 MB | 574 MB |
+| Languages | 25 European languages, detected by the model | 99 languages |
+| Speed | Fast: its work grows with the length of what you say | Slower: it always processes 30 seconds of audio, so a short dictation costs as much as a long one |
+| Licence | CC-BY-4.0 | MIT |
+
+Both run in whisper.cpp at its pinned commit. On an M2 Max, a 2-second dictation
+takes about 0.07 s with Parakeet and about 1 s with Whisper. Older Macs, such as
+the M1, are slower with both.
+
+To switch, choose the other model under Speech Model in the menu. The setup
+window opens with that model selected. Click Download. The model you use now
+keeps working until the new one is checked and loaded. Then the app deletes
+the file of the old model. If the download fails or you cancel it, nothing
+changes.
+
+If you used RadioType before version 1.2.0, you have Whisper. At the first launch
+of 1.2.0 or a later version, the setup window offers Parakeet once. If you close the window, you
+keep Whisper. If your Spoken Language is Japanese, Korean or Chinese, the app
+does not show the offer, because Parakeet does not know these languages.
+
+The app does not load another model file.
 
 At every launch, the app does these steps:
 
@@ -170,6 +196,9 @@ At every launch, the app does these steps:
 3. It gives whisper.cpp the same bytes, but only if the SHA-256 matches the
    table in `Sources/RadioType/Settings.swift`.
 
+If the file of the chosen model is missing or fails these steps, and the file
+of the other model is on disk, the app loads the other model.
+
 ## How it differs from built-in Dictation
 
 Built-in macOS Dictation (Fn twice) runs on the device on Apple Silicon for
@@ -177,7 +206,7 @@ general text. It does not need an Accessibility grant. If you trust Apple's spee
 stack, it is the lower-risk choice. This app is for people who want
 something Dictation does not give:
 
-- Open model and open inference code. The Whisper weights are published.
+- Open model and open inference code. The Parakeet and Whisper weights are published.
   whisper.cpp is one widely read codebase. The app pins the model file by SHA-256.
 - It does not send your speech to a server. Dictation has documented server cases (search fields,
   unsupported languages, opt-in audio retention). This app connects only for
@@ -197,7 +226,7 @@ Limits by design:
 
 - Text appears after you release the key (or end hands-free mode), not while
   you speak.
-- A long dictation goes to Whisper in parts of about 5 minutes. The app cuts
+- A long dictation goes to the speech model in parts of about 5 minutes. The app cuts
   each part in the quietest 0.3 s of its last 30 s, which is usually a pause
   between words. If you do not pause in those 30 s, a cut can split a word.
   The app types each part while you keep speaking, and the microphone stays
@@ -236,7 +265,7 @@ Limits by design:
   off by default. The app does not detect terminals, because a list of
   terminals is never complete (the terminal in VS Code is part of VS Code). A newline
   in the dictated text never presses Return; only the setting does.
-- Apple Silicon (M1 or later) only. The app does not have auto-update, history, text cleanup or a model picker.
+- Apple Silicon (M1 or later) only. The app does not have auto-update, history or text cleanup.
 - If an app does not answer macOS's focus query (many Electron apps),
   RadioType cannot tell whether the field is a password field. In that case,
   RadioType types anyway. RadioType still honours secure input mode.

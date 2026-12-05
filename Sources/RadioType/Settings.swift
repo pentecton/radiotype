@@ -46,12 +46,24 @@ enum DictationSound: String, CaseIterable {
     }
 }
 
-/// A whisper model file: the exact size and SHA-256 it must have to be loaded, and where it comes from.
+/// The two speech engines, both from the pinned whisper.cpp.
+enum Engine: String, CaseIterable {
+    case parakeet, whisper
+
+    var other: Engine { self == .parakeet ? .whisper : .parakeet }
+}
+
+/// A model file: which engine runs it, how the app names it, the exact size and SHA-256 it must have to be loaded,
+/// and where it comes from.
 struct Model {
+    let engine: Engine
+    let name: String      // "Parakeet"
+    let summary: String   // "faster, 25 European languages"
+    let credit: String    // who made the model, and its licence; About shows it as plain text
     let file: String
     let size: Int
     let sha256: String
-    /// The file at a pinned commit of the whisper.cpp model repository on Hugging Face. The download fetches it.
+    /// The file at a pinned commit of its model repository on Hugging Face. The download fetches it.
     let download: URL
     /// The page of the same file at the same commit. It shows the file's SHA-256. The browser opens it, not the app.
     let page: URL
@@ -60,8 +72,19 @@ struct Model {
 // Every link in the app is in this file, written out in full. SourcePolicyTests allows no web address,
 // no URL made from a string and no Model in any other file, and here only the web addresses below.
 enum Settings {
-    /// The one model the app downloads and loads: large v3 turbo, multilingual.
-    static let model = Model(
+    /// The default model: NVIDIA Parakeet TDT 0.6B v3, 8-bit. 25 European languages, detected by the model.
+    static let parakeet = Model(
+        engine: .parakeet, name: "Parakeet", summary: "faster, 25 European languages",
+        credit: "Parakeet TDT 0.6B v3 by NVIDIA, CC-BY-4.0",
+        file: "ggml-parakeet-tdt-0.6b-v3-q8_0.bin", size: 668_757_119,
+        sha256: "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+        download: URL(string: "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin")!,
+        page: URL(string: "https://huggingface.co/ggml-org/parakeet-GGUF/blob/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin")!)
+
+    /// The option: OpenAI Whisper large v3 turbo, 5-bit. 99 languages.
+    static let whisper = Model(
+        engine: .whisper, name: "Whisper", summary: "slower, 99 languages",
+        credit: "Whisper large-v3-turbo by OpenAI, MIT",
         file: "ggml-large-v3-turbo-q5_0.bin", size: 574_041_195,
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         download: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin")!,
@@ -81,12 +104,32 @@ enum Settings {
             .appendingPathComponent("Library/Application Support/RadioType/models", isDirectory: true)
     }
 
-    static var modelFile: URL { modelsDirectory.appendingPathComponent(model.file) }
+    /// The two models, in the order of the menu and the setup window.
+    static let models = [parakeet, whisper]
 
-    /// When the model file last changed, so a file that already failed verification is not re-read. nil: no file.
-    static var modelFileDate: Date? {
-        (try? FileManager.default.attributesOfItem(atPath: modelFile.path))?[.modificationDate] as? Date
+    static func model(_ engine: Engine) -> Model { engine == .parakeet ? parakeet : whisper }
+
+    static func file(_ model: Model) -> URL { modelsDirectory.appendingPathComponent(model.file) }
+
+    /// When the model's file last changed, so a file that already failed verification is not re-read. nil: no file.
+    static func fileDate(_ model: Model) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file(model).path))?[.modificationDate] as? Date
     }
+
+    /// The model the person chose. nil: not chosen yet (a fresh install, or a version before the choice existed).
+    static var chosenEngine: Engine? {
+        get { UserDefaults.standard.string(forKey: "speechModel").flatMap(Engine.init(rawValue:)) }
+        set { UserDefaults.standard.set(newValue?.rawValue, forKey: "speechModel") }
+    }
+
+    /// The one-time offer of Parakeet to a person who had Whisper has been shown (or skipped for their language).
+    static var parakeetOffered: Bool {
+        get { UserDefaults.standard.bool(forKey: "parakeetOffered") }
+        set { UserDefaults.standard.set(newValue, forKey: "parakeetOffered") }
+    }
+
+    /// Spoken languages of the menu that Parakeet does not know. A person who chose one of them keeps Whisper.
+    static let parakeetUnsupported: Set<String> = ["ja", "ko", "zh"]
 
     static var triggerKey: TriggerKey {
         get {
@@ -193,4 +236,13 @@ enum Settings {
         }
         set { UserDefaults.standard.set(newValue, forKey: "language") }
     }
+}
+
+/// The model to run, and whether to offer Parakeet once. A stored choice wins. Without one, a Whisper file on disk
+/// means a version from before the choice: that copy keeps Whisper and is offered Parakeet once, unless the spoken
+/// language is one that Parakeet does not know. Anything else is a fresh install, which gets Parakeet.
+func upgradeChoice(chosen: Engine?, whisperOnDisk: Bool, language: String, offered: Bool) -> (engine: Engine, offer: Bool) {
+    if let chosen { return (chosen, false) }
+    guard whisperOnDisk else { return (.parakeet, false) }
+    return (.whisper, !offered && !Settings.parakeetUnsupported.contains(language))
 }

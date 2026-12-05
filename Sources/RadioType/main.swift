@@ -2,7 +2,7 @@
 //
 // This file is the app itself: start-up, the menu bar item, and the dictation state machine
 //     idle → recording (key held, or hands-free after a double-tap) → transcribing and typing → idle
-// Everything runs on the main thread except whisper and typing, which run one job at a time on `work`.
+// Everything runs on the main thread except the speech engine and typing, which run one job at a time on `work`.
 // Audio and text stay in memory. Production builds write no log at all; development builds (bundle.sh --dev) log
 // state names, error codes and sound levels, never what was said.
 
@@ -51,7 +51,7 @@ final class AnotherCopy: NSObject, NSApplicationDelegate {
     }
 }
 
-// First, before whisper.cpp is ever called.
+// First, before whisper.cpp or parakeet.cpp is ever called.
 clearWhisperEnvironment()
 
 // NSApplication comes first: the indicator panel and Typist's Accessibility queries need it to exist.
@@ -79,8 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let microphone = Microphone()
     private let indicator = Indicator()
 
-    private let work = DispatchQueue(label: "RadioType.work")   // serial: whisper and typing
-    private var whisper: Whisper?                                  // created and used only on `work`
+    private let work = DispatchQueue(label: "RadioType.work")   // serial: the speech engine and typing
+    private var transcriber: (any Transcriber)?   // set on the main thread, used only on `work`
+    private var running: Model?                   // the model of `transcriber`
+    private var downloadingEngine: Engine?        // the model being downloaded, for the menu
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
@@ -89,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var setup = SetupWindow(updates: updates)
     private var downloader: ModelDownload?
     private var rejectedFileDate: Date?   // the model file that last failed verification
+
+    /// The model the person chose; Parakeet until a choice is stored.
+    private var chosen: Engine { Settings.chosenEngine ?? .parakeet }
 
     private var model = ModelState.missing {
         didSet {
@@ -113,8 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var partNumber = 0             // parts cut off the running dictation so far
 
     private func block(secureInput: Bool = false) -> BlockReason? {
-        blockReason(accessibility: Permissions.accessibility, microphone: Permissions.microphone, model: model,
-                    secureInput: secureInput)
+        blockReason(accessibility: Permissions.accessibility, microphone: Permissions.microphone,
+                    model: effectiveModelState(running: running != nil, loading: model), secureInput: secureInput)
     }
 
     // MARK: - Launch
@@ -134,11 +139,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         microphone.onDeviceChange = { [weak self] in self?.microphoneStopped() }
         microphone.onLevel = { [weak self] level in self?.indicator.setLevel(level) }
 
-        setup.onDownload = { [weak self] in self?.startDownload() }
+        setup.onDownload = { [weak self] engine in self?.startDownload(engine) }
         setup.onCancelDownload = { [weak self] in self?.cancelDownload() }
         setup.onClose = { [weak self] in self?.updates.markDisclosed() }   // the user has seen the row about the check
         updates.onChange = { [weak self] in self?.showUpdateDot() }
         updates.startTimer()
+
+        // A version before the choice of model had Whisper only: it keeps Whisper and is offered Parakeet once.
+        let choice = upgradeChoice(chosen: Settings.chosenEngine, whisperOnDisk: Settings.fileDate(Settings.whisper) != nil,
+                                   language: Settings.language, offered: Settings.parakeetOffered)
+        Settings.chosenEngine = choice.engine
+        if choice.offer { Settings.parakeetOffered = true }
+        setup.select(choice.engine)
 
         loadModel()
         startTriggerWhenTrusted()
@@ -146,8 +158,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // No permission prompt at launch: the setup window explains each one and asks when the user is ready.
         // It also opens once for a user who finished setup before the app had an update check: the app does
         // not check until the window with that row has been closed.
-        if !Permissions.microphone || !Permissions.accessibility || Settings.modelFileDate == nil
-            || (updates.canCheck && !updates.state.disclosed) {
+        if choice.offer {
+            setup.showOffer()
+        } else if !Permissions.microphone || !Permissions.accessibility
+                    || Settings.models.allSatisfy({ Settings.fileDate($0) == nil })
+                    || (updates.canCheck && !updates.state.disclosed) {
             setup.show()
         }
     }
@@ -166,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Retitles the open menu's status line and updates the setup window.
     private func showModelStatus() {
         refreshStatusLine()
-        setup.update(model: model, download: download)
+        setup.update(model: model, download: download, running: running?.engine, downloading: downloadingEngine)
     }
 
     /// The status line's text and coloured symbol. The line is not a command, so it is disabled; its text is set
@@ -182,69 +197,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [symbol.color]))
     }
 
-    /// The default model, from its pinned address, only when the user asks for it. One download at a time.
-    private func startDownload() {
-        guard downloader == nil else { return }
-        if model == .missing, Settings.modelFileDate != nil { return loadModel() }   // finished despite Cancel
-        if model == .loadFailed { return loadModel() }   // the file passed its check: load it again, not download it
+    /// `engine`'s model, from its pinned address, only when the user clicks Download. One download at a time. The
+    /// model that runs keeps working until the new one is checked and loaded.
+    private func startDownload(_ engine: Engine) {
+        guard downloader == nil, running?.engine != engine else { return }
+        Settings.chosenEngine = engine
+        let target = Settings.model(engine)
+        // The file is there (it finished despite Cancel, or it passed its check but did not load): load it again.
+        if Settings.fileDate(target) != nil, model != .invalid { return loadModel() }
 
-        let downloader = ModelDownload(model: Settings.model, directory: Settings.modelsDirectory)
-        downloader.onProgress = { [weak self] received in self?.download = .downloading(received: received) }
+        let downloader = ModelDownload(model: target, directory: Settings.modelsDirectory)
+        downloader.onProgress = { [weak self] received in
+            self?.download = .downloading(received: received, total: target.size)
+        }
         downloader.onFinish = { [weak self] result in
             guard let self else { return }
-            self.downloader = nil
+            (self.downloader, self.downloadingEngine) = (nil, nil)
             switch result {
             case .success:
                 self.download = .idle
                 self.loadModel()
             case .failure:
+                self.keepRunningChoice()
                 self.download = .failed   // the reason is in the development log
             }
         }
-        self.downloader = downloader
-        download = .downloading(received: 0)
+        (self.downloader, downloadingEngine) = (downloader, engine)
+        download = .downloading(received: 0, total: target.size)
         downloader.start()
     }
 
     private func cancelDownload() {
         downloader?.cancel()
-        (downloader, download) = (nil, .idle)
+        (downloader, downloadingEngine, download) = (nil, nil, .idle)
+        keepRunningChoice()
+    }
+
+    /// A switch that did not happen: the stored choice goes back to the model that runs.
+    private func keepRunningChoice() {
+        if let running { Settings.chosenEngine = running.engine }
     }
 
     /// A model installed (or replaced) after launch is picked up when the menu opens or the key is pressed.
     /// Not while a load or a download is running, and not again for the same file that failed verification
     /// (re-reading 574 MB on every key press would stall the Mac and keep raising the setup window).
     private func retryModelIfNeeded() {
-        guard downloader == nil, model == .missing || model == .invalid else { return }
-        if model == .invalid, Settings.modelFileDate == rejectedFileDate { return }
+        guard downloader == nil, running == nil, model == .missing || model == .invalid else { return }
+        if model == .invalid, Settings.fileDate(Settings.model(chosen)) == rejectedFileDate { return }
         loadModel()
     }
 
-    /// Verifying and loading take a few seconds, so they run on `work`; progress comes back to the main thread.
+    /// Loads the chosen model; with no model running yet, the other model's file if the chosen one is missing or
+    /// does not open. Verifying and loading take a few seconds, so they run on `work`; progress comes back to the
+    /// main thread. The running model answers until the new one is ready.
     private func loadModel() {
-        guard let fileDate = Settings.modelFileDate else { return model = .missing }
+        let target = Settings.model(chosen)
+        guard running?.engine != target.engine else { return }
+        let candidates = running == nil ? [target, Settings.model(target.engine.other)] : [target]
+        guard candidates.contains(where: { Settings.fileDate($0) != nil }) else { return model = .missing }
 
+        let fileDate = Settings.fileDate(target)
         model = .verifying(0)
         work.async {
-            let (whisper, state) = Self.openModel { stage in DispatchQueue.main.async { self.model = stage } }
-            DispatchQueue.main.async {
-                if state == .invalid { self.rejectedFileDate = fileDate }
-                (self.whisper, self.model) = (whisper, state)
+            let result = openFirstModel(candidates, isOnDisk: { Settings.fileDate($0) != nil }) { candidate in
+                try openEngine(candidate) { stage in DispatchQueue.main.async { self.model = stage } }
             }
+            DispatchQueue.main.async { self.finishLoading(result, fileDate: fileDate) }
         }
     }
 
-    /// Runs on `work`. `report` gets the verifying progress (about 70 steps for the 574 MB file), then `.loading`.
-    private nonisolated static func openModel(report: @escaping (ModelState) -> Void) -> (Whisper?, ModelState) {
-        do {
-            let verified = try readVerifiedModel(at: Settings.modelFile, expected: Settings.model) {
-                report(.verifying($0))
-            }
-            report(.loading)
-            return (try Whisper(verified), .ready)
-        } catch {
-            devLog("model error \((error as NSError).domain) \((error as NSError).code)")
-            return (nil, modelState(after: error))
+    /// The model that opened runs from now on, and the other model's file goes. If none opened while one runs (a
+    /// switch that failed), the running one stays and the new file goes; the setup window shows why.
+    private func finishLoading(_ result: (model: Model?, engine: (any Transcriber)?, state: ModelState, failed: [Model]),
+                               fileDate: Date?) {
+        let outcome = loadOutcome(running: running, loaded: result.model, failed: result.failed)
+        if let chosen = outcome.chosen { Settings.chosenEngine = chosen }
+        for file in outcome.delete { try? FileManager.default.removeItem(at: Settings.file(file)) }   // exact names only
+        if let loaded = result.model, let engine = result.engine {
+            (transcriber, running) = (engine, loaded)
+            model = .ready
+        } else {
+            if result.state == .invalid { rejectedFileDate = fileDate }
+            model = result.state
         }
     }
 
@@ -440,7 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// ends the dictation, and no later part of it is typed.
     private func transcribeAndType(_ audio: Audio, hasSpeech: Bool, last: Bool, endLabel: BlockReason? = nil) {
         let parts = self.parts
-        let whisper = self.whisper
+        let transcriber = self.transcriber
         let language = Settings.language
         let pressReturn = last && Settings.pressReturn
         work.async {
@@ -450,9 +484,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             var result: TypeResult? = .nothingToType
             if hasSpeech {
-                let text = whisper?.transcribe(audio.samples, language: language)   // nil: whisper.cpp failed
+                let text = transcriber?.transcribe(audio.samples, language: language)   // nil: the engine failed
                 audio.wipe()
-                result = text.map { Typist.type($0, pressReturn: pressReturn) }   // nil when whisper.cpp failed
+                result = text.map { Typist.type($0, pressReturn: pressReturn) }   // nil when the engine failed
             }
             let state = indicatorState(after: result)
             if state != .hidden { parts.failed = true }
@@ -494,9 +528,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Trigger Key", symbol: Settings.triggerKey.symbol,
                              TriggerKey.allCases.map { ($0.title, $0.rawValue, $0.symbol) },
                              current: Settings.triggerKey.rawValue, #selector(chooseTriggerKey(_:))))
-        menu.addItem(submenu("Spoken Language", symbol: "character.bubble",
-                             Settings.languages.map { ($0.title, $0.code, nil) },
-                             current: Settings.language, #selector(chooseLanguage(_:))))
+        let engine = running?.engine ?? chosen
+        if engine == .parakeet {   // no submenu and no action, so the menu greys it out
+            menu.addItem(item(spokenLanguageTitle(engine: engine), nil, symbol: "character.bubble"))
+        } else {
+            menu.addItem(submenu(spokenLanguageTitle(engine: engine), symbol: "character.bubble",
+                                 Settings.languages.map { ($0.title, $0.code, nil) },
+                                 current: Settings.language, #selector(chooseLanguage(_:))))
+        }
+        let models = submenu("Speech Model", symbol: "cpu", Settings.models.map { model in
+            (modelChoiceTitle(model) + (downloadingEngine == model.engine ? " – Downloading…" : ""),
+             model.engine.rawValue, nil)
+        }, current: running?.engine.rawValue ?? "", #selector(chooseSpeechModel(_:)))
+        models.subtitle = running?.name ?? ""
+        menu.addItem(models)
         let options = NSMenu()
         options.addItem(item("Double-Tap for Hands-Free", #selector(toggleDoubleTap), symbol: "hand.tap",
                              on: Settings.doubleTapHandsFree))
@@ -563,7 +608,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showSetup() { setup.show() }
-    @objc private func showAbout() { About.show(updates: updates) }
+    @objc private func showAbout() { About.show(updates: updates, model: running ?? Settings.model(chosen)) }
+
+    /// The model that runs needs nothing. The other one opens the setup window with it selected: the download
+    /// starts only on a click on Download there.
+    @objc private func chooseSpeechModel(_ sender: NSMenuItem) {
+        guard let engine = (sender.representedObject as? String).flatMap(Engine.init(rawValue:)),
+              engine != running?.engine else { return }
+        setup.select(engine)
+        setup.show()
+    }
 
     @objc private func chooseTriggerKey(_ sender: NSMenuItem) {
         if let key = (sender.representedObject as? String).flatMap(TriggerKey.init(rawValue:)) {

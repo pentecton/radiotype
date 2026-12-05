@@ -1,7 +1,7 @@
 import Foundation
 
 // The model download. This file and UpdateCheck.swift are the only ones allowed to use the network
-// (SourcePolicyTests enforces it). This one downloads one pinned model file (its address is in
+// (SourcePolicyTests enforces it). This one downloads one of the two pinned model files (their addresses are in
 // Settings.swift), only when the user clicks Download, and nothing else.
 
 /// Hugging Face answers with a redirect to its download servers (such as us.aws.cdn.hf.co). The download
@@ -99,6 +99,8 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate {
     private let directory: URL
     private var session: URLSession?
     private var outcome: Result<URL, DownloadFailure>?   // set on the session's queue, read there too
+    private let lock = NSLock()      // guards `cancelled`: cancel() sets it, the session's queue reads it
+    private var cancelled = false
 
     init(model: Model, directory: URL) {
         self.model = model
@@ -117,6 +119,7 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate {
 
     /// Stops the download. Neither callback runs afterwards; the temporary file is discarded.
     func cancel() {
+        lock.withLock { cancelled = true }
         onProgress = nil
         onFinish = nil
         session?.invalidateAndCancel()
@@ -142,9 +145,14 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate {
     /// `location` is deleted when this returns, so the file is checked and moved here.
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
-        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-        outcome = installDownload(at: location, status: status, model: model, directory: directory,
-                                  isRunning: { downloadTask.state == .running })
+        outcome = install(at: location, status: (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// Installs the file unless cancel() was called. The task's state does not tell: when this queue falls
+    /// behind a fast network, the task is already .completed when its file arrives.
+    func install(at location: URL, status: Int) -> Result<URL, DownloadFailure> {
+        installDownload(at: location, status: status, model: model, directory: directory,
+                        isRunning: { !lock.withLock { cancelled } })
     }
 
     /// The last call for the task. A reason found earlier wins over the error that it caused (a cancel).

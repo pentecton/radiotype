@@ -1,10 +1,58 @@
 import AVFoundation
 import SwiftUI
 
-/// What the setup window shows. The app sets both values; the view redraws itself.
-@MainActor private final class SetupState: ObservableObject {
-    @Published var model = ModelState.missing
-    @Published var download = DownloadState.idle
+/// What the setup window shows. The app sets the model values with `update`; the person sets `selected` with the
+/// radio buttons. The Speech model step is done when a model runs and the person is not choosing one: picking the
+/// running model's radio button does not end a choice, only a load, a close or the end of the offer does.
+@MainActor final class SetupState: ObservableObject {
+    @Published private(set) var model = ModelState.missing
+    @Published private(set) var download = DownloadState.idle
+    @Published private(set) var running: Engine?             // the model that runs; nil: none yet
+    @Published private(set) var downloadingEngine: Engine?   // the model being downloaded
+    @Published var selected = Engine.parakeet                // the model that Download fetches
+    @Published private(set) var offer = false                // the one-time offer of Parakeet to a Whisper user
+    @Published private(set) var choosing = false             // the step shows the models and Download
+
+    var downloading: Bool { if case .downloading = download { true } else { false } }
+    /// A model is being checked or loaded: the radio buttons wait.
+    var busy: Bool {
+        switch model {
+        case .verifying, .loading: true
+        default: false
+        }
+    }
+    var modelDone: Bool { running != nil && !choosing && !downloading }
+    /// The model whose address the window shows under the progress bar: the one that downloads.
+    var sourceModel: Model { Settings.model(downloadingEngine ?? selected) }
+
+    /// A load that completes ends the choice and selects the model that runs, except that the offer stands while
+    /// Whisper loads at launch, and ends once Parakeet runs.
+    func update(model: ModelState, download: DownloadState, running: Engine?, downloading: Engine?) {
+        (self.model, self.download, downloadingEngine) = (model, download, downloading)
+        guard running != self.running else { return }
+        self.running = running
+        guard let running, !(offer && running != .parakeet) else { return }
+        (selected, choosing, offer) = (running, false, false)
+    }
+
+    /// A pick from the menu: the step shows the models with `engine` selected. It ends the offer. Ignored while a
+    /// download runs, so the window keeps naming the file that downloads.
+    func select(_ engine: Engine) {
+        guard !downloading else { return }
+        (selected, choosing, offer) = (engine, true, false)
+    }
+
+    func beginOffer() {
+        (selected, choosing, offer) = (.parakeet, true, true)
+    }
+
+    /// Closing ends the offer and a choice that was not downloaded. A choice whose download or load still runs
+    /// stays: its end selects the model that runs.
+    func closed() {
+        offer = false
+        guard !downloading, !busy, let running else { return }
+        (selected, choosing) = (running, false)
+    }
 }
 
 /// One line of the setup window: a grey symbol of what the line is about, a title, a short explanation, and a
@@ -50,24 +98,43 @@ private struct SetupView: View {
     @ObservedObject var updates: Updates
     let modelPressed: () -> Void, done: () -> Void
 
-    private var megabytes: String { "\(Settings.model.size / 1_000_000) MB, runs on this Mac." }
+    /// The model that runs, once the step is done.
+    private var runningModel: Model { Settings.model(state.running ?? state.selected) }
     private var status: String { modelStatusText(state.model, state.download) }
 
     /// The fraction on the progress bar. nil: the bar only shows that something is going on.
     private var fraction: Double? {
-        if case .downloading(let received) = state.download { return Double(received) / Double(Settings.model.size) }
+        if case .downloading(let received, let total) = state.download { return Double(received) / Double(total) }
         if case .verifying(let done) = state.model { return done }
         return nil
     }
 
     private var modelRow: (detail: String, button: String?) {
-        switch (state.model, state.download) {
-        case (.ready, _): return (megabytes, nil)   // the row's tick says "Installed"
-        case (_, .downloading): return (megabytes, "Cancel")
-        case (.verifying, _), (.loading, _): return ("Checking the installed model.", nil)
-        case (.invalid, _), (.loadFailed, _), (.missing, .failed): return (status + ".", "Try Again")
-        case (.missing, _): return (megabytes, "Download")
+        if state.modelDone {   // the row's tick names the model
+            return ("\(runningModel.name), \(runningModel.size / 1_000_000) MB, runs on this Mac.", nil)
         }
+        switch (state.model, state.download) {
+        case (_, .downloading): return ("Runs on this Mac.", "Cancel")
+        case (.verifying, _), (.loading, _): return ("Checking the model.", nil)
+        case (_, .failed): return ("Model download failed.", "Try Again")
+        case (.invalid, _), (.loadFailed, _): return (status + ".", "Try Again")
+        case (.missing, _), (.ready, _): return ("Runs on this Mac.", "Download")
+        }
+    }
+
+    /// The two models, while the step is not done: name, summary and size, as in the Speech Model menu.
+    private var modelChoice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if state.offer { Text("New: a faster model for 25 European languages.").bold() }
+            Picker("Speech model", selection: $state.selected) {
+                ForEach(Settings.models, id: \.engine) { model in
+                    Text("\(model.name): \(model.summary) · \(model.size / 1_000_000) MB").tag(model.engine)
+                }
+            }
+            .pickerStyle(.radioGroup).labelsHidden()
+            .disabled(state.downloading || state.busy)
+        }
+        .padding(.leading, 36)   // under the row's text
     }
 
     var body: some View {
@@ -92,13 +159,15 @@ private struct SetupView: View {
                     NSWorkspace.shared.open(Settings.accessibilitySettings)
                 }
                 Step(symbol: "cpu", title: "Speech model", detail: modelRow.detail,
-                     done: state.model == .ready, doneText: "Installed", button: modelRow.button, action: modelPressed)
+                     done: state.modelDone, doneText: "\(runningModel.name) installed", button: modelRow.button,
+                     action: modelPressed)
+                if !state.modelDone { modelChoice }
                 if fraction != nil || state.model == .loading {
                     VStack(alignment: .leading, spacing: 4) {
                         ProgressView(value: fraction)
                         Text(status)
                         if case .downloading = state.download {   // where the file comes from; verbatim, so never a link
-                            Text(verbatim: "From " + Settings.model.download.absoluteString)
+                            Text(verbatim: "From " + state.sourceModel.download.absoluteString)
                                 .lineLimit(1).truncationMode(.middle)
                         }
                     }
@@ -124,7 +193,7 @@ private struct SetupView: View {
                     Text("Hold \(Settings.triggerKey.title) to dictate.").foregroundStyle(.secondary)
                     Spacer()
                     Button("Done", action: done).keyboardShortcut(.defaultAction)
-                        .disabled(!(Permissions.microphone && Permissions.accessibility && state.model == .ready))
+                        .disabled(!(Permissions.microphone && Permissions.accessibility && state.running != nil))
                 }
             }
             .padding(24)
@@ -137,7 +206,7 @@ private struct SetupView: View {
 /// done, and the switch of the daily update check. Main thread only. Closing it only hides it; the menu's
 /// "Setup…" shows it again.
 @MainActor final class SetupWindow: NSObject, NSWindowDelegate {
-    var onDownload: (() -> Void)?
+    var onDownload: ((Engine) -> Void)?
     var onCancelDownload: (() -> Void)?
     var onClose: (() -> Void)?   // each time the window closes, by Done or by its close button
 
@@ -148,7 +217,7 @@ private struct SetupView: View {
             state: state, updates: updates,
             modelPressed: { [weak self] in
                 guard let self else { return }
-                if case .downloading = self.state.download { self.onCancelDownload?() } else { self.onDownload?() }
+                if self.state.downloading { self.onCancelDownload?() } else { self.onDownload?(self.state.selected) }
             },
             done: { [weak self] in self?.window.close() }))
         window.delegate = self
@@ -160,6 +229,7 @@ private struct SetupView: View {
     }
 
     func windowWillClose(_ notification: Notification) {
+        state.closed()
         onClose?()
     }
 
@@ -170,8 +240,19 @@ private struct SetupView: View {
         window.makeKeyAndOrderFront(nil)
     }
 
-    func update(model: ModelState, download: DownloadState) {
-        (state.model, state.download) = (model, download)
+    func update(model: ModelState, download: DownloadState, running: Engine?, downloading: Engine?) {
+        state.update(model: model, download: download, running: running, downloading: downloading)
+    }
+
+    /// Selects `engine` in the Speech model step (see `SetupState.select`).
+    func select(_ engine: Engine) {
+        state.select(engine)
+    }
+
+    /// The one-time offer: Parakeet selected, a line that says why, and Download.
+    func showOffer() {
+        state.beginOffer()
+        show()
     }
 }
 
