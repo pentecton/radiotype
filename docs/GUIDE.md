@@ -90,9 +90,10 @@ message sends itself. Turn it off before you dictate into a terminal (see
 "Status / known limits").
 
 If music plays from your speakers, the microphone can pick it up, and Whisper
-can type the lyrics. Under Additional Options, set While Dictating to Lower
-Volume (a fifth of the current volume) or Mute. The sound comes back as soon
-as the recording stops. If you move the volume or unmute during a dictation,
+can type the lyrics. So while you dictate, RadioType lowers the volume to a
+fifth of the current volume. The sound comes back as soon as the recording
+stops. Under Additional Options, While Dictating, you can choose Mute instead,
+or Do Nothing. If you move the volume or unmute during a dictation,
 RadioType leaves your setting as it is. If the app quits unexpectedly while
 the sound is lowered, it puts the sound back at the next launch.
 

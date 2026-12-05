@@ -189,7 +189,7 @@ The window also holds the switch of the daily update check.
 | Dictate | Hold Right Option, speak, and release the key. |
 | Dictate hands-free | Double-tap the key and speak. Press the key again to stop. |
 | Send a chat message | Turn on "Press Return After Typing" in the menu. Turn it off before you dictate into a terminal. |
-| Keep music out of the recording | Under Additional Options, set While Dictating to Lower Volume or Mute. The sound comes back when you stop. |
+| Keep music out of the recording | By default, the volume drops to a fifth while you dictate. The sound comes back when you stop. |
 | Change the trigger key | Choose Right Command, Right Control, Right Shift or fn (Globe) in the menu. |
 | Set the language | The app detects the language. If it guesses wrong, set Spoken Language in the menu. |
 
