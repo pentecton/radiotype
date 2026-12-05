@@ -40,7 +40,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/island.gif" alt="Animation: a black island unfolds sideways from the MacBook notch showing a red dot, the word Recording and moving red voice bars, turns to a blue spinner with Transcribing, folds back into the notch. In a note titled 'Things I said out loud today', under 'Our Wi-Fi password is hunter2.', the dictated line appears: 'Relax, that never left this Mac.'" width="960">
+  <img src="docs/images/island.gif" alt="Animation: a black island unfolds sideways from the MacBook notch showing a red dot and moving red voice bars, turns to a blue spinner and a blue wave, folds back into the notch. In a note titled 'Things I said out loud today', under 'Our Wi-Fi password is hunter2.', the dictated line appears: 'Relax, that never left this Mac.'" width="960">
 </p>
 
 <p align="center">

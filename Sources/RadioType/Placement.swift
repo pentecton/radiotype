@@ -8,11 +8,12 @@ enum IslandMetrics {
     static let panelWidth: CGFloat = 640
     static let shoulder: CGFloat = 8        // the concave curve where the island meets the top edge
     static let radius: CGFloat = 12         // bottom corners when open
-    static let minWing: CGFloat = 130
     static let wingInset: CGFloat = 14      // outer edge of a wing to its content
     static let glyph: CGFloat = 12
     static let gap: CGFloat = 8             // glyph to label
-    static let notchGap: CGFloat = 12       // label to the notch
+    static let notchGap: CGFloat = 12       // label (or the voice bars) to the notch
+    static let bars: CGFloat = 25           // five voice bars, 3 pt wide, 5.5 pt apart
+    static let minWing: CGFloat = wingInset + bars + notchGap   // a wing without a word: 51 pt
     static let standInWidth: CGFloat = 180
     static let standInHeight: CGFloat = 24  // used when the menu bar is hidden
 }
@@ -46,11 +47,12 @@ extension NSScreen {
     }
 }
 
-/// Both wings get the same width, so the notch stays centred. Wide enough for the left wing's glyph and label,
-/// and never so wide that the island leaves the panel.
+/// Both wings get the same width, so the notch stays centred. Wide enough for the voice bars, and for the left
+/// wing's glyph and label (`labelWidth` 0: no label), and never so wide that the island leaves the panel.
 func wingWidth(labelWidth: CGFloat, notchWidth: CGFloat) -> CGFloat {
     let m = IslandMetrics.self
-    let fit = max(m.minWing, ceil(labelWidth) + m.wingInset + m.glyph + m.gap + m.notchGap)
+    let label = labelWidth > 0 ? ceil(labelWidth) + m.gap : 0
+    let fit = max(m.minWing, m.wingInset + m.glyph + label + m.notchGap)
     return min(fit, (m.panelWidth - 2 * m.shoulder - notchWidth) / 2)
 }
 

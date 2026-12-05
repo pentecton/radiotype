@@ -245,7 +245,7 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         quietly { label.bounds = CGRect(x: 0, y: 0, width: labelWidth + 2, height: textHeight) }
         label.position = CGPoint(x: glyphX + m.glyph / 2 + m.gap + (labelWidth + 2) / 2, y: mid)
         for (i, bar) in bars.enumerated() {
-            bar.position = CGPoint(x: barsRight - 25 + 1.5 + CGFloat(i) * 5.5, y: mid)
+            bar.position = CGPoint(x: barsRight - m.bars + 1.5 + CGFloat(i) * 5.5, y: mid)
         }
         CATransaction.commit()
     }

@@ -69,11 +69,13 @@ change the trigger to Right Command, Right Control, Right Shift or fn (Globe).
 While you dictate, a black island unfolds from the notch of the screen that
 holds the front window. Without a front window, it uses the screen that holds
 the pointer. On a screen without a notch, the island unfolds from the top
-centre. The island folds back after the app types the text.
+centre. While the app records, the island shows a red dot and red voice bars.
+While it transcribes, it shows a blue spinner. The island folds back after
+the app types the text.
 
 Some microphones take a moment to start. Until the microphone hears, the
-island shows "Starting microphone" with a grey spinner. Speak when it shows
-"Recording".
+island shows "Starting microphone" with a grey spinner. Speak when the red
+dot shows.
 
 For a long dictation, double-tap the key and speak without holding it. The
 island shows "Hands-free". Press the key again to stop. To turn this off,

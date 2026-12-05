@@ -12,14 +12,14 @@ import AppKit
         var isBlocked: Bool { if case .blocked = self { return true } else { return false } }
         var isRecording: Bool { self == .listening || self == .handsFree }
 
-        /// The text in the left wing.
+        /// The text in the left wing. None while recording or transcribing: the red dot and bars, or the blue
+        /// spinner and wave, say it, and the island stays small. Hands-free keeps its word, so the user knows that
+        /// the next key press stops it.
         var label: String {
             switch self {
-            case .hidden: return ""
+            case .hidden, .listening, .transcribing: return ""
             case .starting: return "Starting microphone"
-            case .listening: return "Recording"
             case .handsFree: return "Hands-free"
-            case .transcribing: return "Transcribing"
             case .blocked(let reason): return reason.label
             }
         }
