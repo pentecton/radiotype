@@ -37,7 +37,7 @@ final class PermissionsTests: XCTestCase {
         let reasons: [BlockReason] = [.loadingModel, .noModel, .modelFailedCheck, .modelLoadFailed, .needsMicrophone,
                                       .needsAccessibility, .secureInput, .microphoneError, .transcriptionFailed,
                                       .typingFailed, .noSpeech, .timeLimit]
-        let states: [Indicator.State] = [.starting, .listening, .handsFree, .transcribing] + reasons.map { .blocked($0) }
+        let states: [Indicator.State] = [.starting, .startingSlowly, .listening, .handsFree, .transcribing] + reasons.map { .blocked($0) }
         for state in states {
             let width = ceil((state.label as NSString).size(withAttributes: [.font: font]).width)
             XCTAssertLessThanOrEqual(width, room, state.label)
