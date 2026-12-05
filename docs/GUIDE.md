@@ -183,7 +183,7 @@ the file of the old model. If the download fails or you cancel it, nothing
 changes.
 
 If you used RadioType before version 1.2.0, you have Whisper. At the first launch
-of 1.2.0, the setup window offers Parakeet once. If you close the window, you
+of 1.2.0 or a later version, the setup window offers Parakeet once. If you close the window, you
 keep Whisper. If your Spoken Language is Japanese, Korean or Chinese, the app
 does not show the offer, because Parakeet does not know these languages.
 

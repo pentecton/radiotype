@@ -25,7 +25,6 @@
   <img src="docs/images/badges/swift.svg" alt="Swift 5.9">
   <img src="docs/images/badges/network.svg" alt="Network: model download, version check">
   <img src="docs/images/badges/dependencies.svg" alt="Dependencies: 1 pinned">
-  <img src="docs/images/badges/source.svg" alt="Source: 15 Swift files">
 </p>
 
 <p align="center">
@@ -57,8 +56,8 @@ RadioType does only dictation, and it does it on your Mac.
 
 - **Your voice stays on your Mac.** [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
   turns speech into text on your Mac.
-- **Small enough to read.** About 2,600 lines of code in sixteen Swift files,
-  and one pinned dependency.
+- **Small enough to read.** You can audit the Swift code in about 30 minutes.
+  It has one pinned dependency.
 - **Tests enforce the rules.** In the table below, "the source check" is a test.
   It fails the build if the source breaks that rule.
 
@@ -156,7 +155,7 @@ Each command must report that the verification succeeded.
 ## Install
 
 RadioType needs an Apple Silicon Mac (M1 or later) with macOS 15 or newer,
-and about 600 MB of disk space. It does not run on Intel Macs.
+and about 700 MB of disk space. It does not run on Intel Macs.
 
 Download
 [`RadioType-macos-arm64.zip`](https://github.com/pentecton/radiotype/releases/latest/download/RadioType-macos-arm64.zip)
@@ -218,7 +217,7 @@ builds, signing and the tests.
 
 ## Audit it in 30 minutes
 
-1. Read the sixteen files in `Sources/RadioType/`.
+1. Read the files in `Sources/RadioType/`.
    [docs/AUDIT.md](docs/AUDIT.md#how-to-audit-this-in-30-minutes) gives the
    order and one line for each file.
 2. Read `Tests/RadioTypeTests/SourcePolicyTests.swift`, which enforces the rules.
