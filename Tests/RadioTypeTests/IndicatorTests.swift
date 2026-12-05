@@ -78,6 +78,53 @@ final class IndicatorTests: XCTestCase {
         }
     }
 
+    /// The word, glyph and bars are clipped to the black outline at every moment: the clip has the outline's path and
+    /// runs the same animation. Without the clip, a quick double-tap (which opens on "Starting microphone", the widest
+    /// word) showed white text on the menu bar before the outline had grown under it. `render(in:)` ignores masks and
+    /// animations, so this test compares the clip with the outline instead of pixels.
+    @MainActor func testContentIsClippedToTheOutlineWhileItMoves() throws {
+        let layers = IslandLayers()
+        layers.root.frame = CGRect(x: 0, y: 0, width: 640, height: 32)
+        layers.reset(notch: CGRect(x: 226, y: 0, width: 188, height: 32), real: true)
+        let outline = try XCTUnwrap(layers.root.sublayers?.first as? CAShapeLayer)
+        let content = try XCTUnwrap(layers.root.sublayers?.last)
+        let clip = try XCTUnwrap(content.mask as? CAShapeLayer, "the content is not clipped to the outline")
+
+        func assertFollows(_ step: String) {
+            XCTAssertEqual(clip.frame, outline.frame, step)
+            XCTAssertEqual(clip.path, outline.path, step)
+            let a = outline.animation(forKey: "morph") as? CABasicAnimation
+            let b = clip.animation(forKey: "morph") as? CABasicAnimation
+            XCTAssertEqual(a == nil, b == nil, "\(step): only one of them moves")
+            guard let a, let b else { return }
+            XCTAssertEqual(type(of: a) == type(of: b), true, step)
+            XCTAssertEqual(a.keyPath, b.keyPath, step)
+            XCTAssertEqual(a.fromValue.map { $0 as! CGPath }, b.fromValue.map { $0 as! CGPath }, step)
+            XCTAssertEqual(a.toValue.map { $0 as! CGPath }, b.toValue.map { $0 as! CGPath }, step)
+            XCTAssertEqual(a.beginTime, b.beginTime, step)
+            XCTAssertEqual(a.duration, b.duration, step)
+            XCTAssertEqual(a.timingFunction, b.timingFunction, step)
+            if let a = a as? CASpringAnimation, let b = b as? CASpringAnimation {
+                XCTAssertEqual([a.mass, a.stiffness, a.damping, a.initialVelocity],
+                               [b.mass, b.stiffness, b.damping, b.initialVelocity], step)
+            }
+        }
+
+        assertFollows("closed")
+        layers.show(.starting, motion: true)                 // a quick double-tap opens on the widest word
+        assertFollows("opening")
+        layers.show(.handsFree, motion: true)                // the microphone hears: the island narrows
+        assertFollows("narrowing")
+        layers.fold(motion: true) {}
+        assertFollows("folding")
+        layers.show(.listening, motion: true)                // a key press while it folds
+        assertFollows("reopening")
+        layers.show(.blocked(.secureInput), motion: false)   // Reduce Motion
+        assertFollows("without motion")
+        layers.fold(motion: false) {}
+        assertFollows("folded without motion")
+    }
+
     // MARK: - Helpers
 
     private struct Pixel { let r, g, b, a: UInt8 }
