@@ -15,6 +15,15 @@ final class PermissionsTests: XCTestCase {
                        "Ready. Hold \(Settings.triggerKey.title) to dictate")
     }
 
+    /// The first press asks macOS, whose dialog opens the pane; later presses open the pane, in case macOS does
+    /// not show its dialog. Never both at once: the dialog would stay behind the pane.
+    func testControlButtonAsksFirstThenOpensSettings() {
+        XCTAssertEqual(ControlStep(asked: false), .ask)
+        XCTAssertEqual(ControlStep(asked: false).button, "Allow…")
+        XCTAssertEqual(ControlStep(asked: true), .openSettings)
+        XCTAssertEqual(ControlStep(asked: true).button, "Open Settings…")
+    }
+
     /// The name System Settings gives the permission that lets the app see the trigger key and type: it changed
     /// in macOS 27.0 and again in 27.3.
     func testControlPermissionNamePerMacOSVersion() {
@@ -114,6 +123,25 @@ final class PermissionsTests: XCTestCase {
         XCTAssertEqual(dotted(12, 15.5).a, 0)
         XCTAssertEqual(dotted(15, 12.5).a, 0)            // a gap between the dot and the bar under it
         for x in [3.0, 6, 9, 12, 15] { XCTAssertEqual(dotted(x, 9).a, plain(x, 9).a, "bar at \(x)") }
+    }
+
+    /// The dot for a newer version is blue, Apple's colour for "new" (the unread dot of Mail and Messages), not
+    /// one of the privacy dots (orange microphone, green camera, purple screen). With Differentiate Without Color
+    /// or Increase Contrast it is the plain dot of the template icon, white or black like the bars.
+    func testUpdateDotIsBlueUnlessTheUserTurnedColourDown() {
+        XCTAssertEqual(menuBarDot(newer: false, differentiateWithoutColor: false, increaseContrast: false), .none)
+        XCTAssertEqual(menuBarDot(newer: false, differentiateWithoutColor: true, increaseContrast: true), .none)
+        XCTAssertEqual(menuBarDot(newer: true, differentiateWithoutColor: false, increaseContrast: false), .blue)
+        XCTAssertEqual(menuBarDot(newer: true, differentiateWithoutColor: true, increaseContrast: false), .plain)
+        XCTAssertEqual(menuBarDot(newer: true, differentiateWithoutColor: false, increaseContrast: true), .plain)
+    }
+
+    /// The blue dot covers the spot of the template dot: 5 pt at the top right of the 18 pt icon, which the
+    /// status item's button centres. Its view may be flipped.
+    func testBlueDotSitsWhereTheTemplateDotWas() {
+        let button = CGRect(x: 0, y: 0, width: 24, height: 22)   // icon at x 3...21, y 2...20
+        XCTAssertEqual(menuBarDotFrame(in: button, flipped: false), CGRect(x: 16, y: 15, width: 5, height: 5))
+        XCTAssertEqual(menuBarDotFrame(in: button, flipped: true), CGRect(x: 16, y: 2, width: 5, height: 5))
     }
 
     /// Draws `image` at 4× and returns a lookup of RGBA by point (y up).

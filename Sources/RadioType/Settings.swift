@@ -206,6 +206,12 @@ enum Settings {
         set { store(newValue?.description, "latestVersion") }
     }
 
+    /// When the island last named a newer version (see `updateReminder`).
+    static var lastUpdateReminder: Date? {
+        get { UserDefaults.standard.object(forKey: "lastUpdateReminder") as? Date }
+        set { store(newValue, "lastUpdateReminder") }
+    }
+
     /// Sets the value, or removes the key for nil.
     private static func store(_ value: Any?, _ key: String) {
         if let value {

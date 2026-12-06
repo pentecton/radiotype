@@ -129,16 +129,31 @@ private struct AboutView: View {
         return "This is the latest version. Last checked: \(lastAnswer)." + (state.enabled ? "" : " The daily check is off.")
     }
 
-    /// The latest-release page of a GitHub project. Only `https`, the host `github.com` and a plain
-    /// `/owner/name` path give a link; any other address gives none.
-    nonisolated static func releasesPage(project: String?) -> URL? {
-        guard let project, var parts = URLComponents(string: project),
+    /// The page of a GitHub project. Only `https`, the host `github.com` and a plain `/owner/name` path give a
+    /// link; any other address gives none.
+    nonisolated static func projectPage(project: String?) -> URL? {
+        guard let project, let parts = URLComponents(string: project),
               parts.scheme == "https", parts.host == "github.com",
               parts.user == nil, parts.password == nil, parts.port == nil, parts.query == nil, parts.fragment == nil,
               parts.path.range(of: #"^/[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$"#, options: .regularExpression) != nil
         else { return nil }
-        parts.path += "/releases/latest"
         return parts.url
+    }
+
+    /// The README on the project page, for the addresses that `projectPage` accepts. It starts with the download
+    /// button of the latest release, so the update reminder and the menu line open it: easier for a person who
+    /// does not know GitHub than the release page with its list of files. GitHub scrolls to `#readme`; without
+    /// it, the page opens at the top.
+    nonisolated static func readmePage(project: String?) -> URL? {
+        guard let page = projectPage(project: project),
+              var parts = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return nil }
+        parts.fragment = "readme"
+        return parts.url
+    }
+
+    /// The latest-release page of a GitHub project, for the addresses that `projectPage` accepts.
+    nonisolated static func releasesPage(project: String?) -> URL? {
+        projectPage(project: project)?.appendingPathComponent("releases/latest")
     }
 
     /// A value from Info.plist. Empty, or missing as in `swift test`, is nil.

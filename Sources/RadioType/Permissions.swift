@@ -115,6 +115,35 @@ func menuBarIcon(dot: Bool = false) -> NSImage {
     return image
 }
 
+/// The dot on the menu bar icon for a newer version.
+enum MenuBarDot: Equatable { case none, plain, blue }
+
+/// Blue is Apple's colour for "new" (the unread dot of Mail and Messages) and is none of the privacy dots that
+/// macOS puts in the menu bar (orange microphone, green camera, purple screen). A user who turned on Differentiate
+/// Without Color or Increase Contrast gets the plain dot of the template icon, white or black like the bars.
+func menuBarDot(newer: Bool, differentiateWithoutColor: Bool, increaseContrast: Bool) -> MenuBarDot {
+    guard newer else { return .none }
+    return differentiateWithoutColor || increaseContrast ? .plain : .blue
+}
+
+/// Where the blue dot goes in the status item's button: on the template dot's spot (5 pt at x 13, y 13 of the
+/// 18 pt icon, y up), with the icon centred in the button.
+func menuBarDotFrame(in button: CGRect, flipped: Bool) -> CGRect {
+    let icon = CGRect(x: button.midX - 9, y: button.midY - 9, width: 18, height: 18)
+    let y = flipped ? button.maxY - (icon.minY + 18) : icon.minY + 13
+    return CGRect(x: icon.minX + 13, y: y, width: 5, height: 5)
+}
+
+/// The blue dot, drawn over the template icon so that the bars keep their system tint. It takes no clicks.
+final class MenuBarDotView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {   // runs in the menu bar's appearance: the blue of a dark or a light menu bar
+        layer?.backgroundColor = NSColor.systemBlue.cgColor
+        layer?.cornerRadius = bounds.width / 2
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// Why a key press could not start or finish a dictation, or why a dictation ended by itself. The island shows
 /// `label` for 1.5 s. A label must fit the island's wing, so it never holds the permission's name, which is long on
 /// macOS 27: the menu's status line names it.
@@ -180,9 +209,22 @@ enum Permissions {
 
     static var microphone: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
-    /// Shows the system prompt that points the user to the permission's pane in Privacy & Security.
+    /// Shows the system prompt that puts the app into the permission's list. Its "Open System Settings" opens the
+    /// pane and closes the prompt.
     static func promptAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }
+}
+
+/// What the setup window's button for the control permission does. The first press only asks macOS: its prompt puts
+/// the app into the list, and its own button opens the pane and closes the prompt. Opening the pane at the same time
+/// would leave the prompt open behind it until the user answers it. Later presses open the pane, because macOS
+/// does not always show the prompt again (after "Deny"; reportedly not at all in macOS 27.3).
+enum ControlStep: Equatable {
+    case ask, openSettings
+
+    init(asked: Bool) { self = asked ? .openSettings : .ask }
+
+    var button: String { self == .ask ? "Allow…" : "Open Settings…" }
 }

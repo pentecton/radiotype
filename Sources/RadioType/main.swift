@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var downloadingEngine: Engine?        // the model being downloaded, for the menu
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let blueDot = MenuBarDotView()   // over the icon while a newer version is known (see `menuBarDot`)
     private let menu = NSMenu()
     private var statusLine: NSMenuItem?   // the menu's status line, retitled while the menu is open
     private let updates = Updates(project: About.info("RTProjectURL"), running: About.info("CFBundleShortVersionString"))
@@ -143,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setup.onCancelDownload = { [weak self] in self?.cancelDownload() }
         setup.onClose = { [weak self] in self?.updates.markDisclosed() }   // the user has seen the row about the check
         updates.onChange = { [weak self] in self?.showUpdateDot() }
+        NSWorkspace.shared.notificationCenter.addObserver(   // Differentiate Without Color, Increase Contrast
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.showUpdateDot() } }
+        indicator.onUpdateClick = { [weak self] in self?.openDownloadPage() }
         updates.startTimer()
 
         // A version before the choice of model had Whisper only: it keeps Whisper and is offered Parakeet once.
@@ -171,9 +176,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SoundOutput.restore()
     }
 
-    /// The menu bar icon gets a dot while the app knows of a newer version.
+    /// The menu bar icon gets a dot while the app knows of a newer version: blue, or plain when the user turned
+    /// colour down in the Accessibility settings.
     private func showUpdateDot() {
-        statusItem.button?.image = menuBarIcon(dot: updates.available != nil)
+        guard let button = statusItem.button else { return }
+        let workspace = NSWorkspace.shared
+        let dot = menuBarDot(newer: updates.available != nil,
+                             differentiateWithoutColor: workspace.accessibilityDisplayShouldDifferentiateWithoutColor,
+                             increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
+        button.image = menuBarIcon(dot: dot == .plain)
+        if dot == .blue {
+            blueDot.frame = menuBarDotFrame(in: button.bounds, flipped: button.isFlipped)
+            if blueDot.superview == nil { button.addSubview(blueDot) }
+        } else {
+            blueDot.removeFromSuperview()
+        }
     }
 
     // MARK: - Model
@@ -509,7 +526,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     Audio(self.microphone.stop()).wipe()
                     SoundOutput.restore()
                 }
-                self.indicator.set(state != .hidden ? state : endLabel.map { .blocked($0) } ?? .hidden)
+                var next = state != .hidden ? state : endLabel.map { .blocked($0) } ?? .hidden
+                if next == .hidden, let version = updateReminder(
+                    available: self.updates.available, lastShown: Settings.lastUpdateReminder, now: Date(),
+                    calendar: .current, result: result, endLabel: endLabel
+                ) {
+                    Settings.lastUpdateReminder = Date()
+                    next = .update(version)   // once a day the island names the newer version before it folds
+                }
+                self.indicator.set(next)
                 self.phase = .idle
             }
         }
@@ -525,7 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // and pushes every item without one to the right.)
         let needsSetup = menuNeedsSetup(block())
         if let version = updates.available {   // stays until this copy is that version or a later one
-            menu.addItem(item(updateMenuTitle(version), #selector(openLatestRelease), symbol: "arrow.down.circle"))
+            menu.addItem(item(updateMenuTitle(version), #selector(openDownloadPage), symbol: "arrow.down.circle"))
             menu.addItem(.separator())
         }
         statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
@@ -638,9 +663,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func togglePressReturn() { Settings.pressReturn.toggle() }
     @objc private func toggleUpdateCheck() { updates.setEnabled(!updates.state.enabled) }
 
-    /// The browser opens the page of the latest release: the fixed address, never one from GitHub's answer.
-    @objc private func openLatestRelease() {
-        if let page = updates.releasesPage { NSWorkspace.shared.open(page) }
+    /// The browser opens the project's README, which starts with the download button: the fixed address, never one
+    /// from GitHub's answer.
+    @objc private func openDownloadPage() {
+        if let page = updates.downloadPage { NSWorkspace.shared.open(page) }
     }
 
     @objc private func chooseDictationSound(_ sender: NSMenuItem) {

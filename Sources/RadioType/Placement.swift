@@ -48,11 +48,13 @@ extension NSScreen {
 }
 
 /// Both wings get the same width, so the notch stays centred. Wide enough for the voice bars, and for the left
-/// wing's glyph and label (`labelWidth` 0: no label), and never so wide that the island leaves the panel.
-func wingWidth(labelWidth: CGFloat, notchWidth: CGFloat) -> CGFloat {
+/// wing's glyph and label (`labelWidth` 0: no label), and for the right wing's text in place of the bars
+/// (`trailingWidth`, the version of the update reminder), and never so wide that the island leaves the panel.
+func wingWidth(labelWidth: CGFloat, notchWidth: CGFloat, trailingWidth: CGFloat = 0) -> CGFloat {
     let m = IslandMetrics.self
     let label = labelWidth > 0 ? ceil(labelWidth) + m.gap : 0
-    let fit = max(m.minWing, m.wingInset + m.glyph + label + m.notchGap)
+    let trailing = trailingWidth > 0 ? m.wingInset + ceil(trailingWidth) + m.notchGap : 0
+    let fit = max(m.minWing, m.wingInset + m.glyph + label + m.notchGap, trailing)
     return min(fit, (m.panelWidth - 2 * m.shoulder - notchWidth) / 2)
 }
 
