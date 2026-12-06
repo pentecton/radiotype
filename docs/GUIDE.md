@@ -115,10 +115,16 @@ To update it, download the new version.
   It does not download the update. GitHub sees your IP address and the time.
   The request does not carry a cookie, the version of your copy or anything
   that identifies your Mac.
-- When a newer version exists, the menu bar icon gets a small dot, and the
+- When a newer version exists, the menu bar icon gets a small blue dot
+  (white or black, like the icon, if you turned on Differentiate Without
+  Color or Increase Contrast in the Accessibility settings), and the
   first line of the menu says "Version … is available". A click opens the
-  page of the latest release in your browser. The line stays until you
-  update.
+  project page in your browser. Its download button gets the latest
+  version. The line stays until you update.
+- Once a day, after the first dictation that types text, the island also
+  shows "RadioType" with the new version and a "Download" button for 10
+  seconds. It stays while the pointer is on it. A click opens the project
+  page too. The island shows this each day until you update.
 - To switch the check off, open Additional Options in the menu and click
   "Check for Updates Daily". The setup window has the same switch.
 - In the menu, "About RadioType" shows the version and the commit of your

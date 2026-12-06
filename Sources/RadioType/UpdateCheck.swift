@@ -78,6 +78,17 @@ func automaticCheckIsAllowed(_ state: UpdateState, now: Date) -> Bool {
 /// The menu's line about a newer version.
 func updateMenuTitle(_ version: Version) -> String { "Version \(version) is available" }
 
+/// The version that the island names after this dictation, or nil. The island names a newer version after the
+/// first dictation of each day that typed text, until this copy is up to date: the dot on the menu bar icon is
+/// easy to miss, and the icon can be hidden. A dictation that typed nothing or ended with a message does not
+/// count. `lastShown` in the future (the clock was set back) counts as another day.
+func updateReminder(available: Version?, lastShown: Date?, now: Date, calendar: Calendar,
+                    result: TypeResult?, endLabel: BlockReason?) -> Version? {
+    guard let available, result == .typed, endLabel == nil else { return nil }
+    if let lastShown, lastShown <= now, calendar.isDate(lastShown, inSameDayAs: now) { return nil }
+    return available
+}
+
 // MARK: - The request
 
 /// The one request of the check: the headers of the project's latest-release page. nil for a project page
@@ -166,8 +177,9 @@ final class UpdateCheck: NSObject, URLSessionTaskDelegate {
     /// The newer version to tell the user about, if the app knows of one.
     var available: Version? { canCheck ? state.newer(than: running) : nil }
 
-    /// The page that the browser opens. Always this fixed address, never one from an answer.
-    var releasesPage: URL? { About.releasesPage(project: project) }
+    /// The page that the update reminder and the menu line open: the README with the download button. Always this
+    /// fixed address, never one from an answer.
+    var downloadPage: URL? { About.readmePage(project: project) }
 
     /// Looks about a minute after launch and then once an hour whether a check is due.
     func startTimer() {

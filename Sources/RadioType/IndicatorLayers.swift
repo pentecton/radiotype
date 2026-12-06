@@ -30,6 +30,9 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
     private let mark = CATextLayer()
     private let label = CATextLayer()
     private let bars = (0..<5).map { _ in CALayer() }
+    private let arrow = CALayer()          // the update reminder's glyph: the symbol arrow.down.circle.fill, green
+    private let button = CALayer()         // the update reminder's white "Download" pill, in the right wing
+    private let buttonText = CATextLayer()
 
     private var notch = CGRect.zero   // in root coordinates
     private var real = true
@@ -37,9 +40,11 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
     private var isOpen = false
 
     private let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    private let buttonFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     private let red = IslandLayers.darkVariant(.systemRed)
     private let blue = IslandLayers.darkVariant(.systemBlue)
     private let orange = IslandLayers.darkVariant(.systemOrange)
+    private let green = IslandLayers.darkVariant(.systemGreen)
     private let grey = CGColor(gray: 1, alpha: 0.7)
 
     init() {
@@ -77,11 +82,27 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         label.alignmentMode = .left
         label.anchorPoint = CGPoint(x: 0, y: 0.5)   // its left edge moves with the glyph; see layout(labelWidth:)
 
-        for layer in [mark, label] { layer.contentsScale = 2 }
+        arrow.bounds = CGRect(x: 0, y: 0, width: 13, height: 13)   // black arrow on a green circle, drawn at 2x
+        let colours = NSImage.SymbolConfiguration(paletteColors: [.black, NSColor(cgColor: green) ?? .systemGreen])
+        var pixels = CGRect(x: 0, y: 0, width: 26, height: 26)
+        arrow.contents = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(colours)?.cgImage(forProposedRect: &pixels, context: nil, hints: nil)
+
+        button.backgroundColor = .white
+        button.cornerRadius = IslandLayers.buttonHeight / 2
+        button.anchorPoint = CGPoint(x: 1, y: 0.5)   // its right edge stays where the bars end
+        buttonText.font = buttonFont
+        buttonText.fontSize = buttonFont.pointSize
+        buttonText.foregroundColor = .black
+        buttonText.alignmentMode = .center
+        button.addSublayer(buttonText)
+
+        for layer in [mark, label, buttonText] { layer.contentsScale = 2 }
         bars.forEach { $0.cornerRadius = 1.5 }
 
         [dot, spinner, warn, label].forEach(content.addSublayer)
         bars.forEach(content.addSublayer)
+        [arrow, button].forEach(content.addSublayer)
         content.mask = clip
         root.addSublayer(shape)
         root.addSublayer(content)
@@ -108,8 +129,11 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
     func show(_ state: Indicator.State, motion: Bool) {
         guard state != .hidden else { return }
         let text = state.label(motion: motion)
+        let trailing = state.trailing
 
         let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let trailingWidth = trailing.isEmpty ? 0
+            : ceil((trailing as NSString).size(withAttributes: [.font: buttonFont]).width) + 2 * IslandLayers.buttonPadding
         let opening = !isOpen
         stopMotion()
         fadeRoot(to: 1, duration: motion ? 0.12 : 0.2)
@@ -122,8 +146,9 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
             set(spinner, hidden: !busy, fade: fade)
             spinner.strokeColor = state == .transcribing ? blue : grey
             set(warn, hidden: !state.isBlocked || busy, fade: fade)
+            set(arrow, hidden: !state.isUpdate, fade: fade)
             bars.forEach {
-                set($0, hidden: state.isBlocked || state.isStarting, fade: fade)
+                set($0, hidden: state.isBlocked || state.isStarting || state.isUpdate, fade: fade)
                 $0.backgroundColor = state == .transcribing ? blue : red
             }
             label.isHidden = text.isEmpty   // or the last word shows beside the spinner of a double-tap
@@ -136,10 +161,12 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
                 }
                 label.string = text
             }
+            set(button, hidden: trailing.isEmpty, fade: fade)
+            buttonText.string = trailing
         }
 
-        wing = wingWidth(labelWidth: width, notchWidth: notch.width)
-        layout(labelWidth: width, animated: !opening && motion)
+        wing = wingWidth(labelWidth: width, notchWidth: notch.width, trailingWidth: trailingWidth)
+        layout(labelWidth: width, trailingWidth: trailingWidth, animated: !opening && motion)
         if state.isRecording { quietly { apply(level: motion ? 0 : 0.5, phase: 0) } }
         if state == .transcribing { quietly { setBars(motion ? [3, 3, 3, 3, 3] : [6, 6, 6, 6, 6]) } }
         morph(to: openPath(), spring: motion)
@@ -223,6 +250,12 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         }
     }
 
+    /// The open island's rectangle in root coordinates, without the shoulders: what the update reminder's
+    /// click target covers.
+    var openRect: CGRect {
+        CGRect(x: notch.minX - wing, y: notch.minY, width: 2 * wing + notch.width, height: notch.height)
+    }
+
     func stopMotion() {
         spinner.removeAnimation(forKey: "spin")
         bars.forEach { $0.removeAnimation(forKey: "wave") }
@@ -295,7 +328,7 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
     }
 
     /// Glyph and label from the left wing's outer edge; bars against the right wing's outer edge.
-    private func layout(labelWidth: CGFloat, animated: Bool) {
+    private func layout(labelWidth: CGFloat, trailingWidth: CGFloat, animated: Bool) {
         let m = IslandMetrics.self
         let mid = notch.midY
         let glyphX = notch.minX - wing + m.wingInset + m.glyph / 2
@@ -303,11 +336,16 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         let barsRight = notch.maxX + wing - m.wingInset
 
         quietly {
-            for glyph in [dot, spinner, warn] { move(glyph, to: CGPoint(x: glyphX, y: mid), spring: animated) }
+            for glyph in [dot, spinner, warn, arrow] { move(glyph, to: CGPoint(x: glyphX, y: mid), spring: animated) }
             // Resized at once (an animated size would stretch the text), then moved with the wing. The position is
             // the left edge, so the word keeps its distance from the glyph while both move.
             label.bounds = CGRect(x: 0, y: 0, width: labelWidth + 2, height: textHeight)
             move(label, to: CGPoint(x: glyphX + m.glyph / 2 + m.gap, y: mid), spring: animated)
+            let textHeight = ceil(buttonFont.ascender - buttonFont.descender)
+            button.bounds = CGRect(x: 0, y: 0, width: trailingWidth, height: IslandLayers.buttonHeight)
+            buttonText.frame = CGRect(x: 0, y: (IslandLayers.buttonHeight - textHeight) / 2, width: trailingWidth,
+                                      height: textHeight)
+            move(button, to: CGPoint(x: barsRight, y: mid), spring: animated)
             for (i, bar) in bars.enumerated() {
                 move(bar, to: CGPoint(x: barsRight - m.bars + 1.5 + CGFloat(i) * 5.5, y: mid), spring: animated)
             }
@@ -394,6 +432,9 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         body()
         CATransaction.commit()
     }
+
+    private static let buttonHeight: CGFloat = 20
+    private static let buttonPadding: CGFloat = 9   // each side of the button's word
 
     /// The island is black whatever the appearance, so system colours use their dark variants.
     private static func darkVariant(_ color: NSColor) -> CGColor {

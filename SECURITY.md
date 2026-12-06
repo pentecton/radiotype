@@ -127,13 +127,18 @@ update. It does not send reports.
   `/releases/tag/v` and a version of three numbers. The app does not read a
   body.
 - A higher version than its own makes the app show a line in the menu and a
-  dot on the menu bar icon. A click opens the page of the latest release in
-  your browser. That address is the fixed one, not one from the answer.
+  dot on the menu bar icon. Once a day, after a dictation that types text,
+  the island also shows "RadioType", the version and a "Download" button for
+  10 seconds. A click on the line or on the island opens the project page in
+  your browser. Its download button gets the latest release. That address is
+  the fixed one, not one from the answer. Only while the island shows this,
+  a clear window exactly over the island takes clicks. It does not take the
+  keyboard focus.
 - A check that fails stays silent. The About window shows when the app last
   got an answer. "Check Now" in that window checks at once.
 - The app stores these values in its preferences: the switch, that the setup
-  window showed it, the times of the last attempt and the last answer, and
-  the latest version number.
+  window showed it, the times of the last attempt and the last answer, the
+  latest version number, and the time the island last showed it.
 - The redirect is not a documented API of GitHub. A test asks GitHub in CI
   and in the build job of every release, and the last step of a release
   checks that the redirect names the new tag.

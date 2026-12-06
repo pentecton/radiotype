@@ -40,6 +40,9 @@ final class PlacementTests: XCTestCase {
         XCTAssertEqual(wingWidth(labelWidth: 60, notchWidth: 188), 106)
         XCTAssertEqual(wingWidth(labelWidth: 99.2, notchWidth: 188), 146)
         XCTAssertEqual(wingWidth(labelWidth: 400, notchWidth: 188), 218)   // (640 − 16 − 188) / 2
+        // The right wing's text (the version of the update reminder) widens both wings when it needs more.
+        XCTAssertEqual(wingWidth(labelWidth: 40, notchWidth: 188, trailingWidth: 30), 86)
+        XCTAssertEqual(wingWidth(labelWidth: 40, notchWidth: 188, trailingWidth: 70.4), 97)
     }
 
     func testIslandPathBoundsAndShape() {

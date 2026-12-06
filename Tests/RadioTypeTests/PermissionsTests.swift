@@ -116,6 +116,25 @@ final class PermissionsTests: XCTestCase {
         for x in [3.0, 6, 9, 12, 15] { XCTAssertEqual(dotted(x, 9).a, plain(x, 9).a, "bar at \(x)") }
     }
 
+    /// The dot for a newer version is blue, Apple's colour for "new" (the unread dot of Mail and Messages), not
+    /// one of the privacy dots (orange microphone, green camera, purple screen). With Differentiate Without Color
+    /// or Increase Contrast it is the plain dot of the template icon, white or black like the bars.
+    func testUpdateDotIsBlueUnlessTheUserTurnedColourDown() {
+        XCTAssertEqual(menuBarDot(newer: false, differentiateWithoutColor: false, increaseContrast: false), .none)
+        XCTAssertEqual(menuBarDot(newer: false, differentiateWithoutColor: true, increaseContrast: true), .none)
+        XCTAssertEqual(menuBarDot(newer: true, differentiateWithoutColor: false, increaseContrast: false), .blue)
+        XCTAssertEqual(menuBarDot(newer: true, differentiateWithoutColor: true, increaseContrast: false), .plain)
+        XCTAssertEqual(menuBarDot(newer: true, differentiateWithoutColor: false, increaseContrast: true), .plain)
+    }
+
+    /// The blue dot covers the spot of the template dot: 5 pt at the top right of the 18 pt icon, which the
+    /// status item's button centres. Its view may be flipped.
+    func testBlueDotSitsWhereTheTemplateDotWas() {
+        let button = CGRect(x: 0, y: 0, width: 24, height: 22)   // icon at x 3...21, y 2...20
+        XCTAssertEqual(menuBarDotFrame(in: button, flipped: false), CGRect(x: 16, y: 15, width: 5, height: 5))
+        XCTAssertEqual(menuBarDotFrame(in: button, flipped: true), CGRect(x: 16, y: 2, width: 5, height: 5))
+    }
+
     /// Draws `image` at 4× and returns a lookup of RGBA by point (y up).
     private func render(_ image: NSImage) throws -> (CGFloat, CGFloat) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
         let scale: CGFloat = 4, w = Int(image.size.width * scale), h = Int(image.size.height * scale)

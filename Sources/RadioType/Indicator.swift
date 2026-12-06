@@ -8,10 +8,30 @@ import AppKit
     /// tenth of a second, so it shows no word, only the grey spinner: a word would flash past unread. After 1 s
     /// (`slowStartDelay`) without sound it becomes `startingSlowly`, which says why the wait (a slow input device,
     /// such as a Bluetooth headset). Either turns into `listening` or `handsFree` once the microphone hears.
+    ///
+    /// `update`: a newer version is known (see `updateReminder`). Shown in place of the fold after a dictation; it
+    /// can be clicked, and it stays while the pointer is on it.
     enum State: Equatable {
         case hidden, starting, startingSlowly, listening, handsFree, transcribing, blocked(BlockReason)
+        case update(Version)
 
         var isBlocked: Bool { if case .blocked = self { return true } else { return false } }
+        var isUpdate: Bool { if case .update = self { return true } else { return false } }
+
+        /// A message folds by itself after this time: a blocked reason after 1.5 s; the update reminder after 10 s
+        /// (it shows once a day, and the user needs time to move the pointer to it). nil for every other state.
+        var holdTime: TimeInterval? {
+            switch self {
+            case .blocked: return 1.5
+            case .update: return 10
+            default: return nil
+            }
+        }
+
+        /// The button in the right wing, in place of the voice bars: the update reminder's "Download", which shows
+        /// that the island can be clicked.
+        var trailing: String { isUpdate ? "Download" : "" }
+
         var isRecording: Bool { self == .listening || self == .handsFree }
         var isStarting: Bool { self == .starting || self == .startingSlowly }
 
@@ -25,6 +45,7 @@ import AppKit
             case .startingSlowly: return "Starting microphone"
             case .handsFree: return motion ? "" : "Hands-free"
             case .blocked(let reason): return reason.label
+            case .update(let version): return "RadioType \(version)"   // the island shows no name elsewhere
             }
         }
     }
@@ -40,6 +61,13 @@ import AppKit
         backing: .buffered,
         defer: true
     )
+    /// Called when the user clicks the update reminder. The island folds after it.
+    var onUpdateClick: (() -> Void)?
+
+    /// The only part of the island that takes clicks: a clear panel over the update reminder, in front only while
+    /// the reminder shows. The island's own panel is 640 pt wide and lets every click through to the menu bar;
+    /// this one is exactly as large as the black shape, so a click beside it still reaches the menu bar.
+    private let target = ClickTarget()
     private var reminder = QuietReminder(since: 0)
     private var pendingHide: DispatchWorkItem?
     private var generation = 0   // bumped by every state change; a fold that finishes late checks it
@@ -62,24 +90,34 @@ import AppKit
         view.wantsLayer = true
         view.layer?.addSublayer(layers.root)
         panel.contentView = view
+
+        target.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+        target.collectionBehavior = panel.collectionBehavior
+        target.onClick = { [weak self] in
+            guard let self, self.state.isUpdate else { return }
+            self.onUpdateClick?()
+            self.set(.hidden)
+        }
+        target.onHover = { [weak self] over in self?.pointer(isOver: over) }
     }
 
-    /// `.blocked` folds itself after 1.5 s unless another state is set first.
+    /// A message (see `State.holdTime`) folds itself unless another state is set first.
     func set(_ new: State) {
         pendingHide?.cancel()
         pendingHide = nil
 
-        guard new != state || new.isBlocked else { return }
+        guard new != state || new.holdTime != nil else { return }
         let previous = state
         state = new
         generation += 1
         let motion = !reduceMotion
+        if !new.isUpdate { target.orderOut(nil) }
         guard new != .hidden else { return fold(motion: motion) }
         if new == .handsFree { reminder = QuietReminder(since: CACurrentMediaTime()) }
 
-        // A key press (after nothing or after a blocked message) picks the screen; later states stay on it,
-        // even while the island is still folding or showing a message from the last press.
-        if !panel.isVisible || previous == .hidden || previous.isBlocked {
+        // A key press (after nothing or after a message) picks the screen; later states stay on it, even while
+        // the island is still folding or showing a message from the last press.
+        if !panel.isVisible || previous == .hidden || previous.holdTime != nil {
             let screen = islandScreen()
             if let screen, !panel.isVisible || screen.frame != placedScreen {
                 place(on: screen)
@@ -90,12 +128,32 @@ import AppKit
         }
         layers.show(new, motion: motion)   // fades the island in, if it is not shown
 
-        if new.isBlocked {
-            let hide = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated { self?.set(.hidden) }
-            }
-            pendingHide = hide
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: hide)
+        if new.isUpdate {
+            let island = layers.openRect
+            target.setFrame(island.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY), display: false)
+            target.orderFrontRegardless()
+        }
+        if let hold = new.holdTime { foldLater(after: hold) }
+    }
+
+    /// Folds the island after `delay`, unless another state is set first.
+    private func foldLater(after delay: TimeInterval) {
+        pendingHide?.cancel()
+        let hide = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.set(.hidden) }
+        }
+        pendingHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: hide)
+    }
+
+    /// The pointer is on the update reminder: it stays. It folds 1.5 s after the pointer leaves.
+    private func pointer(isOver: Bool) {
+        guard state.isUpdate else { return }
+        if isOver {
+            pendingHide?.cancel()
+            pendingHide = nil
+        } else {
+            foldLater(after: 1.5)
         }
     }
 
@@ -157,6 +215,49 @@ struct QuietReminder {
         guard voice || now - quietSince >= Self.delay else { return false }
         quietSince = now   // a voice starts the count again, and so does a pulse
         return !voice
+    }
+}
+
+/// A clear, borderless panel that takes clicks and shows a pointing hand, without focus and without making the app
+/// active: the app that the user types into stays in front. AppKit lets a click through the clear pixels of a
+/// window unless `ignoresMouseEvents` is set to false, so it is set explicitly.
+private final class ClickTarget: NSPanel {
+    var onClick: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
+
+    init() {
+        super.init(contentRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+        hidesOnDeactivate = false
+        ignoresMouseEvents = false
+        contentView = TargetView()
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    private final class TargetView: NSView {
+        private var target: ClickTarget? { window as? ClickTarget }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // the first click counts
+        override func mouseDown(with event: NSEvent) { target?.onClick?() }
+        override func mouseEntered(with event: NSEvent) { target?.onHover?(true) }
+        override func mouseExited(with event: NSEvent) { target?.onHover?(false) }
+        override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .cursorUpdate,
+                                                                   .activeAlways, .inVisibleRect],
+                                           owner: self))
+        }
     }
 }
 

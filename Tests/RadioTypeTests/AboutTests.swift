@@ -10,6 +10,20 @@ final class AboutTests: XCTestCase {
                        "https://github.com/o/name.swift_2/releases/latest")
     }
 
+    func testProjectPageOfAGitHubProject() {
+        XCTAssertEqual(About.projectPage(project: "https://github.com/some-owner/radiotype")?.absoluteString,
+                       "https://github.com/some-owner/radiotype")
+    }
+
+    /// The update reminder and the menu line open the README of the project page, which starts with the download
+    /// button. The release check does not get the anchor (`releasesPage`).
+    func testReadmeOfAGitHubProject() {
+        XCTAssertEqual(About.readmePage(project: "https://github.com/some-owner/radiotype")?.absoluteString,
+                       "https://github.com/some-owner/radiotype#readme")
+        XCTAssertNil(About.readmePage(project: "https://github.com/some-owner/radiotype#install"))
+        XCTAssertNil(About.readmePage(project: nil))
+    }
+
     /// The About window shows the commit next to the version, and only the version without one.
     func testVersionLineNamesTheCommit() {
         XCTAssertEqual(About.versionLine(version: "0.1.0", commit: "c8b1680a1b2c"), "Version 0.1.0 (c8b1680a1b2c)")
@@ -51,6 +65,7 @@ final class AboutTests: XCTestCase {
         ]
         for address in rejected {
             XCTAssertNil(About.releasesPage(project: address), address ?? "nil")
+            XCTAssertNil(About.projectPage(project: address), address ?? "nil")
         }
     }
 

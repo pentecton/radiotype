@@ -101,6 +101,34 @@ final class UpdateCheckTests: XCTestCase {
 
     // MARK: - The request
 
+    /// The island shows the reminder after the first dictation of each day that typed text, while a newer version
+    /// is known. A dictation that ended with a message, or typed nothing, does not count.
+    func testUpdateReminderShowsOnceADayAfterTypedText() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Warsaw"))
+        let morning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9)))
+        let newer = Version("1.3.0")!
+        func reminder(_ available: Version?, last: Date?, now: Date = morning, result: TypeResult? = .typed,
+                      endLabel: BlockReason? = nil) -> Version? {
+            updateReminder(available: available, lastShown: last, now: now, calendar: calendar, result: result,
+                           endLabel: endLabel)
+        }
+
+        XCTAssertEqual(reminder(newer, last: nil), newer)
+        XCTAssertNil(reminder(nil, last: nil), "no newer version")
+        for result in [TypeResult.nothingToType, .blockedSecureInput, .failed] {
+            XCTAssertNil(reminder(newer, last: nil, result: result), "\(result)")
+        }
+        XCTAssertNil(reminder(newer, last: nil, result: nil), "transcription failed")
+        XCTAssertNil(reminder(newer, last: nil, endLabel: .timeLimit), "a message shows instead")
+
+        let earlierToday = morning.addingTimeInterval(-8 * 3_600)   // 01:00
+        let lateYesterday = morning.addingTimeInterval(-9 * 3_600 - 60)   // 23:59
+        XCTAssertNil(reminder(newer, last: earlierToday), "already shown today")
+        XCTAssertEqual(reminder(newer, last: lateYesterday), newer, "a new day, even 9 hours later")
+        XCTAssertEqual(reminder(newer, last: morning.addingTimeInterval(86_400 * 3)), newer, "clock set back")
+    }
+
     func testRequestIsAHeadOfTheLatestReleasePage() {
         let request = updateRequest(project: "https://github.com/some-owner/radiotype")
         XCTAssertEqual(request?.httpMethod, "HEAD")
@@ -123,9 +151,9 @@ final class UpdateCheckTests: XCTestCase {
             XCTAssertNil(Updates(project: "https://github.com/o/n", running: "1.0").available)
             XCTAssertEqual(Updates(project: "https://github.com/o/n", running: "1.0.0").available, Version("9.9.9"))
         }
-        XCTAssertNil(Updates(project: nil, running: "1.0.0").releasesPage)
-        XCTAssertEqual(Updates(project: "https://github.com/o/n", running: "1.0.0").releasesPage?.absoluteString,
-                       "https://github.com/o/n/releases/latest")
+        XCTAssertNil(Updates(project: nil, running: "1.0.0").downloadPage)
+        XCTAssertEqual(Updates(project: "https://github.com/o/n", running: "1.0.0").downloadPage?.absoluteString,
+                       "https://github.com/o/n#readme")   // the download button is at the top of its README
     }
 
     /// The app does not ask by itself before the setup window showed the switch, or with the switch off. Neither

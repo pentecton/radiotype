@@ -207,6 +207,12 @@ final class SettingsTests: XCTestCase {
             XCTAssertNil(Settings.lastUpdateAttempt)
             Settings.lastUpdateAnswer = nil
             XCTAssertNil(defaults.object(forKey: "lastUpdateAnswer"))
+
+            XCTAssertNil(Settings.lastUpdateReminder)
+            Settings.lastUpdateReminder = time
+            XCTAssertEqual(Settings.lastUpdateReminder, time)
+            Settings.lastUpdateReminder = nil
+            XCTAssertNil(defaults.object(forKey: "lastUpdateReminder"))
         }
     }
 }
@@ -214,7 +220,8 @@ final class SettingsTests: XCTestCase {
 /// Runs `body` with the update check's stored values removed, and puts back what was stored.
 func withCleanUpdateSettings(_ body: (UserDefaults) throws -> Void) rethrows {
     let defaults = UserDefaults.standard
-    let keys = ["checkForUpdates", "updateCheckDisclosed", "lastUpdateAttempt", "lastUpdateAnswer", "latestVersion"]
+    let keys = ["checkForUpdates", "updateCheckDisclosed", "lastUpdateAttempt", "lastUpdateAnswer", "latestVersion",
+                "lastUpdateReminder"]
     let saved = keys.map { defaults.object(forKey: $0) }
     keys.forEach(defaults.removeObject(forKey:))
     defer { zip(keys, saved).forEach { defaults.set($1, forKey: $0) } }

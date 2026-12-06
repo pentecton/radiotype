@@ -28,6 +28,7 @@ final class IndicatorTests: XCTestCase {
             ("hands-free", .handsFree),
             ("transcribing", .transcribing),
             ("blocked", .blocked(.secureInput)), ("loading", .blocked(.loadingModel)),
+            ("update", .update(Version("1.3.0")!)),
         ]
         for (name, state) in states {
             let layers = IslandLayers()
@@ -63,6 +64,42 @@ final class IndicatorTests: XCTestCase {
         XCTAssertEqual(Indicator.State.handsFree.label(motion: true), "")
         XCTAssertEqual(Indicator.State.handsFree.label(motion: false), "Hands-free")
         XCTAssertEqual(Indicator.slowStartDelay, 1)
+    }
+
+    /// The update reminder names the app and the version on the left (the island does not show the app's name
+    /// elsewhere) and has a white "Download" button in the right wing, in place of the voice bars, so that the user
+    /// sees that it can be clicked.
+    @MainActor func testTheUpdateReminderHasADownloadButton() throws {
+        let update = Indicator.State.update(Version("1.3.0")!)
+        for motion in [true, false] { XCTAssertEqual(update.label(motion: motion), "RadioType 1.3.0") }
+        XCTAssertEqual(update.trailing, "Download")
+        XCTAssertEqual(Indicator.State.transcribing.trailing, "")
+        XCTAssertEqual(Indicator.State.blocked(.noSpeech).trailing, "")
+
+        let notchRect = CGRect(x: 226, y: 0, width: 188, height: 32)
+        let layers = IslandLayers()
+        layers.root.frame = CGRect(x: 0, y: 0, width: 640, height: 32)
+        layers.reset(notch: notchRect, real: true)
+        layers.show(update, motion: false)
+        let image = try XCTUnwrap(render(layers.root, scale: 2))
+        let rightWing = pixels(image, in: CGRect(x: notchRect.maxX, y: 0, width: 140, height: 32), scale: 2)
+        let white = rightWing.filter { $0.r > 240 && $0.g > 240 && $0.b > 240 }.count
+        XCTAssertGreaterThan(white, 2_000, "no white button in the right wing")   // a pill of about 70 x 20 pt
+        XCTAssertFalse(rightWing.contains { $0.r > 150 && $0.g < 120 }, "red voice bars beside the button")
+        let leftWing = pixels(image, in: CGRect(x: notchRect.minX - 140, y: 0, width: 140, height: 32), scale: 2)
+        XCTAssertTrue(leftWing.contains { $0.g > 150 && $0.r < 120 && $0.b < 160 }, "no green arrow")
+        let beyond = pixels(image, in: CGRect(x: 0, y: 0, width: 60, height: 32), scale: 2)
+        XCTAssertTrue(beyond.allSatisfy { $0.a == 0 }, "wider than the reminder needs")
+    }
+
+    /// Messages fold by themselves: a blocked reason after 1.5 s, the update reminder after 10 s (once a day, and it
+    /// can be clicked).
+    func testMessagesFoldThemselves() {
+        XCTAssertEqual(Indicator.State.blocked(.noSpeech).holdTime, 1.5)
+        XCTAssertEqual(Indicator.State.update(Version("1.3.0")!).holdTime, 10)
+        for state in [Indicator.State.hidden, .starting, .startingSlowly, .listening, .handsFree, .transcribing] {
+            XCTAssertNil(state.holdTime, "\(state)")
+        }
     }
 
     /// Without a word, each wing is 51 pt wide (beside a 188 pt notch, the island is 290 pt), not 130 pt.
