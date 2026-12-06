@@ -40,10 +40,12 @@ window shows "Processor" with an Intel chip, RadioType does not run on it.
 4. A setup window lists three steps. The window ticks off each step as soon
    as the step is done:
    - Microphone: "Allow…" shows the system prompt.
-   - Accessibility: "Open Settings…" opens Privacy & Security, Accessibility.
-     There, switch RadioType on. On macOS 27 the window and System Settings
-     call this permission "Device Control and Data Access". On macOS 27.3 they
-     call it "System & App Protection Override".
+   - Accessibility: "Allow…" shows the system prompt. Its "Open System
+     Settings" opens Privacy & Security, Accessibility. There, switch
+     RadioType on. If no prompt appears, click the button again: it is now
+     "Open Settings…" and opens the same pane. On macOS 27 the window and
+     System Settings call this permission "Device Control and Data Access".
+     On macOS 27.3 they call it "System & App Protection Override".
    - Speech model: choose Parakeet (668 MB, faster, 25 European languages; selected)
      or Whisper (574 MB, slower, 99 languages). When you click "Download", the app
      downloads that model from its pinned address. A progress bar shows the

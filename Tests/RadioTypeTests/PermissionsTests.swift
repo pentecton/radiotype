@@ -15,6 +15,15 @@ final class PermissionsTests: XCTestCase {
                        "Ready. Hold \(Settings.triggerKey.title) to dictate")
     }
 
+    /// The first press asks macOS, whose dialog opens the pane; later presses open the pane, in case macOS does
+    /// not show its dialog. Never both at once: the dialog would stay behind the pane.
+    func testControlButtonAsksFirstThenOpensSettings() {
+        XCTAssertEqual(ControlStep(asked: false), .ask)
+        XCTAssertEqual(ControlStep(asked: false).button, "Allow…")
+        XCTAssertEqual(ControlStep(asked: true), .openSettings)
+        XCTAssertEqual(ControlStep(asked: true).button, "Open Settings…")
+    }
+
     /// The name System Settings gives the permission that lets the app see the trigger key and type: it changed
     /// in macOS 27.0 and again in 27.3.
     func testControlPermissionNamePerMacOSVersion() {

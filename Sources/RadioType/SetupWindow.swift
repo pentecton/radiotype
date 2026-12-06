@@ -96,7 +96,8 @@ private struct Step: View {
 private struct SetupView: View {
     @ObservedObject var state: SetupState
     @ObservedObject var updates: Updates
-    let modelPressed: () -> Void, done: () -> Void
+    let modelPressed: () -> Void, controlPressed: (ControlStep) -> Void, done: () -> Void
+    @State private var askedForControl = false   // see ControlStep
 
     /// The model that runs, once the step is done.
     private var runningModel: Model { Settings.model(state.running ?? state.selected) }
@@ -152,11 +153,12 @@ private struct SetupView: View {
                     }
                 }
                 // The system prompt puts the app into the permission's list; the Settings pane is where it is switched on.
+                let control = ControlStep(asked: askedForControl)
                 Step(symbol: "accessibility", title: controlPermissionName(),
                      detail: "So the app can type the words for you.",
-                     done: Permissions.accessibility, doneText: "Allowed", button: "Open Settings…") {
-                    Permissions.promptAccessibility()
-                    NSWorkspace.shared.open(Settings.accessibilitySettings)
+                     done: Permissions.accessibility, doneText: "Allowed", button: control.button) {
+                    controlPressed(control)
+                    askedForControl = true
                 }
                 Step(symbol: "cpu", title: "Speech model", detail: modelRow.detail,
                      done: state.modelDone, doneText: "\(runningModel.name) installed", button: modelRow.button,
@@ -219,6 +221,7 @@ private struct SetupView: View {
                 guard let self else { return }
                 if self.state.downloading { self.onCancelDownload?() } else { self.onDownload?(self.state.selected) }
             },
+            controlPressed: { [weak self] step in self?.controlPressed(step) },
             done: { [weak self] in self?.window.close() }))
         window.delegate = self
         return window
@@ -228,7 +231,10 @@ private struct SetupView: View {
         self.updates = updates
     }
 
+    private var controlWatch: Timer?   // while the system prompt for the control permission may be open
+
     func windowWillClose(_ notification: Notification) {
+        stopWatchingControl()
         state.closed()
         onClose?()
     }
@@ -238,6 +244,42 @@ private struct SetupView: View {
         window.center()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The system prompt is a normal window, so the window steps down to the normal level while the prompt may
+    /// be open: floating, it would cover the prompt. It floats again in front once the permission is on.
+    private func controlPressed(_ step: ControlStep) {
+        switch step {
+        case .ask:
+            window.level = .normal
+            Permissions.promptAccessibility()
+            watchControl()
+        case .openSettings:
+            stopWatchingControl()
+            window.level = .floating
+            NSWorkspace.shared.open(Settings.accessibilitySettings)
+        }
+    }
+
+    private func watchControl() {
+        guard controlWatch == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, Permissions.accessibility else { return }
+                self.stopWatchingControl()
+                guard self.window.isVisible else { return }
+                self.window.level = .floating
+                NSApp.activate(ignoringOtherApps: true)
+                self.window.makeKeyAndOrderFront(nil)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        controlWatch = timer
+    }
+
+    private func stopWatchingControl() {
+        controlWatch?.invalidate()
+        controlWatch = nil
     }
 
     func update(model: ModelState, download: DownloadState, running: Engine?, downloading: Engine?) {

@@ -209,9 +209,22 @@ enum Permissions {
 
     static var microphone: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
-    /// Shows the system prompt that points the user to the permission's pane in Privacy & Security.
+    /// Shows the system prompt that puts the app into the permission's list. Its "Open System Settings" opens the
+    /// pane and closes the prompt.
     static func promptAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }
+}
+
+/// What the setup window's button for the control permission does. The first press only asks macOS: its prompt puts
+/// the app into the list, and its own button opens the pane and closes the prompt. Opening the pane at the same time
+/// would leave the prompt open behind it until the user answers it. Later presses open the pane, because macOS
+/// does not always show the prompt again (after "Deny"; reportedly not at all in macOS 27.3).
+enum ControlStep: Equatable {
+    case ask, openSettings
+
+    init(asked: Bool) { self = asked ? .openSettings : .ask }
+
+    var button: String { self == .ask ? "Allow…" : "Open Settings…" }
 }
