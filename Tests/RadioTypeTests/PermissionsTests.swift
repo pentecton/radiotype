@@ -39,8 +39,9 @@ final class PermissionsTests: XCTestCase {
                                       .typingFailed, .noSpeech, .timeLimit]
         let states: [Indicator.State] = [.starting, .startingSlowly, .listening, .handsFree, .transcribing] + reasons.map { .blocked($0) }
         for state in states {
-            let width = ceil((state.label as NSString).size(withAttributes: [.font: font]).width)
-            XCTAssertLessThanOrEqual(width, room, state.label)
+            let label = state.label(motion: false)   // the widest: hands-free keeps its word under Reduce Motion
+            let width = ceil((label as NSString).size(withAttributes: [.font: font]).width)
+            XCTAssertLessThanOrEqual(width, room, label)
         }
         // The same on every macOS: the permission's own name is too long for the island.
         XCTAssertEqual(BlockReason.needsAccessibility.label, "Allow in Settings")

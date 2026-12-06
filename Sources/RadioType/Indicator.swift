@@ -16,13 +16,14 @@ import AppKit
         var isStarting: Bool { self == .starting || self == .startingSlowly }
 
         /// The text in the left wing. None while recording or transcribing: the red dot and bars, or the blue
-        /// spinner and wave, say it, and the island stays small. Hands-free keeps its word, so the user knows that
-        /// the next key press stops it.
-        var label: String {
+        /// spinner and wave, say it, and the island stays small. In hands-free the red dot blinks, so the user
+        /// knows the recording goes on without the key; `motion` is false under Reduce Motion, where the dot
+        /// cannot blink, so hands-free keeps its word there.
+        func label(motion: Bool) -> String {
             switch self {
             case .hidden, .starting, .listening, .transcribing: return ""
             case .startingSlowly: return "Starting microphone"
-            case .handsFree: return "Hands-free"
+            case .handsFree: return motion ? "" : "Hands-free"
             case .blocked(let reason): return reason.label
             }
         }
@@ -39,6 +40,7 @@ import AppKit
         backing: .buffered,
         defer: true
     )
+    private var reminder = QuietReminder(since: 0)
     private var pendingHide: DispatchWorkItem?
     private var generation = 0   // bumped by every state change; a fold that finishes late checks it
     private var placedScreen = CGRect.null   // frame of the screen the panel was last placed on
@@ -73,6 +75,7 @@ import AppKit
         generation += 1
         let motion = !reduceMotion
         guard new != .hidden else { return fold(motion: motion) }
+        if new == .handsFree { reminder = QuietReminder(since: CACurrentMediaTime()) }
 
         // A key press (after nothing or after a blocked message) picks the screen; later states stay on it,
         // even while the island is still folding or showing a message from the last press.
@@ -85,8 +88,7 @@ import AppKit
                 return
             }
         }
-        fade(to: 1, duration: motion ? 0.12 : 0.2)
-        layers.show(new, motion: motion)
+        layers.show(new, motion: motion)   // fades the island in, if it is not shown
 
         if new.isBlocked {
             let hide = DispatchWorkItem { [weak self] in
@@ -97,8 +99,10 @@ import AppKit
         }
     }
 
-    /// `peak` is the microphone's smoothed linear peak. Ignored unless recording, and under Reduce Motion.
+    /// `peak` is the microphone's smoothed linear peak. Ignored unless recording; under Reduce Motion it only
+    /// counts the quiet of hands-free.
     func setLevel(_ peak: Float) {
+        if state == .handsFree, reminder.hear(peak, at: CACurrentMediaTime()) { layers.remind() }
         guard state.isRecording, !reduceMotion else { return }
 
         CATransaction.begin()
@@ -107,7 +111,8 @@ import AppKit
         CATransaction.commit()
     }
 
-    /// Pins the panel to the top centre of `screen`, around its notch or a stand-in, closed and transparent.
+    /// Pins the panel to the top centre of `screen`, around its notch or a stand-in, closed. The panel's alpha
+    /// stays 1; the island fades in and out in its own layers (see `IslandLayers.fadeRoot`).
     private func place(on screen: NSScreen) {
         placedScreen = screen.frame
         let notch = screen.notch.rect
@@ -121,33 +126,37 @@ import AppKit
         CATransaction.commit()
         layers.reset(notch: CGRect(x: (size.width - notch.width) / 2, y: 0, width: notch.width, height: size.height),
                      real: screen.notch.isReal)
-        panel.alphaValue = 0
     }
 
-    /// Folds into the notch, then fades out. Under Reduce Motion it only fades; the next `place` closes the layers.
-    /// Every step checks that no newer state has been set since (a key press while it was folding).
+    /// Folds into the notch, then fades out (under Reduce Motion it only fades), then takes the panel off screen,
+    /// unless a newer state has been set since (a key press while it was folding).
     private func fold(motion: Bool) {
         let fold = generation
-        let finish: @MainActor () -> Void = { [weak self] in
+        layers.fold(motion: motion) { [weak self] in
             guard let self, self.generation == fold else { return }
             self.panel.orderOut(nil)
             self.layers.stopMotion()
         }
-        guard motion else { return fade(to: 0, duration: 0.2, then: finish) }
-
-        layers.fold(motion: true) { [weak self] in
-            guard let self, self.generation == fold else { return }
-            self.fade(to: 0, duration: 0.08, then: finish)
-        }
     }
+}
 
-    private func fade(to alpha: CGFloat, duration: TimeInterval, then done: (@MainActor () -> Void)? = nil) {
-        NSAnimationContext.runAnimationGroup({
-            $0.duration = duration
-            panel.animator().alphaValue = alpha
-        }) {
-            MainActor.assumeIsolated { done?() }
-        }
+/// Hands-free records until the next key press, and types what it hears into the focused app, so a forgotten one
+/// matters. While the user speaks, the bars move and they watch their text. After `delay` without a voice, and again
+/// every `delay` while it stays quiet, the island pulses red (`IslandLayers.remind`).
+struct QuietReminder {
+    static let delay: TimeInterval = 10
+    static let voice: Float = 0.3   // display level, about -38 dBFS: above a quiet room, below speech
+
+    private var quietSince: TimeInterval
+
+    init(since: TimeInterval) { quietSince = since }
+
+    /// True when the island pulses now. `peak` as for `Indicator.setLevel`.
+    mutating func hear(_ peak: Float, at now: TimeInterval) -> Bool {
+        let voice = displayLevel(peak) >= Self.voice
+        guard voice || now - quietSince >= Self.delay else { return false }
+        quietSince = now   // a voice starts the count again, and so does a pulse
+        return !voice
     }
 }
 

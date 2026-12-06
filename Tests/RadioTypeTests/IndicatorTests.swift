@@ -50,16 +50,19 @@ final class IndicatorTests: XCTestCase {
         }
     }
 
-    /// Recording and transcribing show no word: the dot and bars, or the spinner and wave, say it. Hands-free keeps
-    /// its word, so the user knows that the next key press stops it. A microphone that starts shows no word either,
-    /// as it usually hears within a tenth of a second; only a slow one (after `slowStartDelay`) says why the wait.
-    func testOnlyRecordingAndTranscribingAreWithoutAWord() {
-        XCTAssertEqual(Indicator.State.starting.label, "")
+    /// Only messages and a slow microphone (after `slowStartDelay`) have a word; hands-free too under Reduce Motion,
+    /// where its dot does not blink.
+    @MainActor func testOnlyMessagesAndASlowStartHaveAWord() {
+        for motion in [true, false] {
+            XCTAssertEqual(Indicator.State.starting.label(motion: motion), "")
+            XCTAssertEqual(Indicator.State.listening.label(motion: motion), "")
+            XCTAssertEqual(Indicator.State.transcribing.label(motion: motion), "")
+            XCTAssertEqual(Indicator.State.startingSlowly.label(motion: motion), "Starting microphone")
+            XCTAssertEqual(Indicator.State.blocked(.noSpeech).label(motion: motion), "No speech")
+        }
+        XCTAssertEqual(Indicator.State.handsFree.label(motion: true), "")
+        XCTAssertEqual(Indicator.State.handsFree.label(motion: false), "Hands-free")
         XCTAssertEqual(Indicator.slowStartDelay, 1)
-        XCTAssertEqual(Indicator.State.listening.label, "")
-        XCTAssertEqual(Indicator.State.transcribing.label, "")
-        XCTAssertEqual(Indicator.State.handsFree.label, "Hands-free")
-        XCTAssertEqual(Indicator.State.startingSlowly.label, "Starting microphone")
     }
 
     /// Without a word, each wing is 51 pt wide (beside a 188 pt notch, the island is 290 pt), not 130 pt.
@@ -129,7 +132,145 @@ final class IndicatorTests: XCTestCase {
         assertFollows("folded without motion")
     }
 
+    /// The glyph and the word move together, so the word keeps its distance from the glyph. Its anchor is its left
+    /// edge: with a centred anchor, the red dot slid over the "H" of "Hands-free".
+    @MainActor func testWordKeepsItsDistanceFromTheGlyph() throws {
+        let (layers, _, content) = island()
+        let dot = try XCTUnwrap(content.sublayers?.first)
+        let word = try XCTUnwrap(content.sublayers?.compactMap { $0 as? CATextLayer }.first)
+        for state in [Indicator.State.starting, .startingSlowly, .blocked(.secureInput), .startingSlowly] {
+            layers.show(state, motion: true)
+            let left = word.position.x - word.anchorPoint.x * word.bounds.width
+            XCTAssertEqual(left, dot.position.x + IslandMetrics.glyph / 2 + IslandMetrics.gap, "\(state)")
+        }
+    }
+
+    /// Without a word, the word's layer hides: the last word ("Hands-free") showed beside the spinner of a double-tap.
+    @MainActor func testNoWordHidesTheWordLayer() throws {
+        let (layers, _, content) = island()
+        let word = try XCTUnwrap(content.sublayers?.compactMap { $0 as? CATextLayer }.first)
+        layers.show(.startingSlowly, motion: true)
+        XCTAssertFalse(word.isHidden)
+        for state in [Indicator.State.starting, .listening, .handsFree, .transcribing] {
+            layers.show(state, motion: true)
+            XCTAssertTrue(word.isHidden, "\(state): the last word still shows")
+        }
+    }
+
+    /// A hold and a double-tap open the same way, on the grey spinner. When the microphone hears, the outline and the
+    /// glyphs stay, and the opening spring goes on (a new one would start from rest: a second push).
+    @MainActor func testARecordingKeepsTheWidthItOpenedAt() throws {
+        for state in [Indicator.State.listening, .handsFree] {
+            let (layers, outline, content) = island()
+            let glyphs = try XCTUnwrap(content.sublayers)
+            layers.show(.starting, motion: true)
+            let (path, places) = (outline.path, glyphs.map(\.position))
+            let opening = outline.animation(forKey: "morph")
+            layers.show(state, motion: true)
+            XCTAssertEqual(outline.path, path, "\(state)")
+            XCTAssertEqual(glyphs.map(\.position), places, "\(state)")
+            XCTAssertTrue(outline.animation(forKey: "morph") === opening, "\(state): the opening spring starts again")
+        }
+    }
+
+    /// When the open island changes its width, the content gets the outline's spring, from the same moment, so it
+    /// keeps its distance from the edges. Reduce Motion: no movement.
+    @MainActor func testContentMovesWithTheOutline() throws {
+        let (layers, outline, content) = island()
+        let glyphs = try XCTUnwrap(content.sublayers)
+        layers.show(.transcribing, motion: true)
+        layers.show(.blocked(.noSpeech), motion: true)   // the island widens for the message
+        let morph = try XCTUnwrap(outline.animation(forKey: "morph") as? CASpringAnimation)
+        for glyph in glyphs {
+            let move = try XCTUnwrap(glyph.animation(forKey: "move") as? CASpringAnimation)
+            XCTAssertEqual([move.stiffness, move.damping, move.duration, move.beginTime],
+                           [morph.stiffness, morph.damping, morph.duration, morph.beginTime])
+        }
+        layers.show(.listening, motion: false)
+        XCTAssertTrue(glyphs.allSatisfy { $0.animation(forKey: "move") == nil }, "Reduce Motion: the content moves")
+    }
+
+    /// In hands-free the red dot blinks and does not grow with the voice. Not in other states, nor under Reduce Motion.
+    @MainActor func testTheRedDotBlinksInHandsFree() throws {
+        let (layers, _, content) = island()
+        let dot = try XCTUnwrap(content.sublayers?.first)
+        layers.show(.handsFree, motion: true)
+        XCTAssertNotNil(dot.animation(forKey: "blink"))
+        layers.apply(level: 1, phase: 0)
+        XCTAssertTrue(CATransform3DIsIdentity(dot.transform), "the blinking dot grows with the voice")
+        layers.show(.listening, motion: true)
+        XCTAssertNil(dot.animation(forKey: "blink"))
+        layers.apply(level: 1, phase: 0)
+        XCTAssertFalse(CATransform3DIsIdentity(dot.transform), "during a hold the dot does not follow the voice")
+        layers.show(.handsFree, motion: false)
+        XCTAssertNil(dot.animation(forKey: "blink"), "Reduce Motion: the dot blinks")
+    }
+
+    /// Hands-free pulses red after 10 s without a voice, and again every 10 s while it stays quiet. A voice starts
+    /// the count again.
+    @MainActor func testHandsFreePulsesRedAfterAQuiet() throws {
+        let (quiet, voice): (Float, Float) = (0.001, 0.1)   // -60 and -20 dBFS
+        var reminder = QuietReminder(since: 0)
+        XCTAssertEqual([0, 5, 9.9].map { reminder.hear(quiet, at: $0) }, [false, false, false])
+        XCTAssertTrue(reminder.hear(quiet, at: 10))
+        XCTAssertFalse(reminder.hear(quiet, at: 19.9))
+        XCTAssertTrue(reminder.hear(quiet, at: 20))
+        XCTAssertFalse(reminder.hear(voice, at: 31))
+        XCTAssertFalse(reminder.hear(quiet, at: 40.9))
+        XCTAssertTrue(reminder.hear(quiet, at: 41))
+
+        let (layers, outline, _) = island()
+        layers.show(.handsFree, motion: true)
+        layers.remind()
+        let pulse = try XCTUnwrap(outline.animation(forKey: "remind") as? CAKeyframeAnimation)
+        XCTAssertEqual(pulse.keyPath, "fillColor")
+        layers.show(.transcribing, motion: true)
+        XCTAssertNil(outline.animation(forKey: "remind"), "the pulse goes on after hands-free")
+    }
+
+    /// A screen without a notch has nothing to hide a closed outline (it showed as a black block, then vanished), so
+    /// there the island closes into the top edge and opens out of it. A real notch keeps its height, 1 pt inside.
+    @MainActor func testWithoutANotchTheIslandClosesIntoTheTopEdge() throws {
+        let (layers, outline, _) = island(real: false)
+        func assertClosedIntoTheEdge(_ step: String) throws {
+            let box = try XCTUnwrap(outline.path).boundingBoxOfPath
+            XCTAssertEqual(box.height, 0, step)
+            XCTAssertEqual(box.maxY, 32, step)
+        }
+        try assertClosedIntoTheEdge("before it opens")
+        layers.show(.listening, motion: true)
+        let open = try XCTUnwrap(outline.animation(forKey: "morph") as? CASpringAnimation)
+        XCTAssertEqual(try XCTUnwrap(open.fromValue.map { $0 as! CGPath }).boundingBoxOfPath.height, 0)
+        layers.fold(motion: true) {}
+        try assertClosedIntoTheEdge("folded")
+        layers.reset(notch: CGRect(x: 226, y: 0, width: 188, height: 32), real: true)
+        XCTAssertEqual(try XCTUnwrap(outline.path).boundingBoxOfPath.height, 31)
+    }
+
+    /// The island fades in and out on its own root layer, after the outline has closed. The panel's alpha used to
+    /// fade instead: that runs in WindowServer, on another clock, and the word flickered on screen.
+    @MainActor func testTheIslandFadesInItsOwnLayer() throws {
+        let (layers, outline, _) = island()
+        XCTAssertEqual(layers.root.opacity, 0)
+        layers.show(.listening, motion: true)
+        XCTAssertEqual(layers.root.opacity, 1)
+        XCTAssertNotNil(layers.root.animation(forKey: "shown"))
+        layers.fold(motion: true) {}
+        XCTAssertEqual(layers.root.opacity, 0)
+        let fadeOut = try XCTUnwrap(layers.root.animation(forKey: "shown"))
+        let close = try XCTUnwrap(outline.animation(forKey: "morph"))
+        XCTAssertEqual(fadeOut.beginTime, close.beginTime + close.duration, accuracy: 0.001, "fades before it has closed")
+    }
+
     // MARK: - Helpers
+
+    /// A closed island around a MacBook notch (188 x 32 pt) in a 640 pt panel: the layers, the outline, the content.
+    @MainActor private func island(real: Bool = true) -> (IslandLayers, CAShapeLayer, CALayer) {
+        let layers = IslandLayers()
+        layers.root.frame = CGRect(x: 0, y: 0, width: 640, height: 32)
+        layers.reset(notch: CGRect(x: 226, y: 0, width: 188, height: 32), real: real)
+        return (layers, layers.root.sublayers![0] as! CAShapeLayer, layers.root.sublayers![1])
+    }
 
     private struct Pixel { let r, g, b, a: UInt8 }
 

@@ -75,6 +75,7 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         label.fontSize = font.pointSize
         label.foregroundColor = .white
         label.alignmentMode = .left
+        label.anchorPoint = CGPoint(x: 0, y: 0.5)   // its left edge moves with the glyph; see layout(labelWidth:)
 
         for layer in [mark, label] { layer.contentsScale = 2 }
         bars.forEach { $0.cornerRadius = 1.5 }
@@ -98,29 +99,34 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
             content.removeAllAnimations()
             setOutline(closedPath(), animation: nil)
             content.opacity = 0
+            root.removeAnimation(forKey: "shown")
+            root.opacity = 0
         }
     }
 
     /// Opens to `state`, or moves to it when already open. `motion` is false under Reduce Motion.
     func show(_ state: Indicator.State, motion: Bool) {
         guard state != .hidden else { return }
-        let text = state.label
+        let text = state.label(motion: motion)
 
         let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
         let opening = !isOpen
         stopMotion()
+        fadeRoot(to: 1, duration: motion ? 0.12 : 0.2)
 
         quietly {
             let busy = state == .transcribing || state.isStarting || state == .blocked(.loadingModel)
-            dot.isHidden = !state.isRecording
+            let fade = !opening && motion   // while it opens, the whole content fades in
+            set(dot, hidden: !state.isRecording, fade: fade)
             dot.transform = CATransform3DIdentity
-            spinner.isHidden = !busy
+            set(spinner, hidden: !busy, fade: fade)
             spinner.strokeColor = state == .transcribing ? blue : grey
-            warn.isHidden = !state.isBlocked || busy
+            set(warn, hidden: !state.isBlocked || busy, fade: fade)
             bars.forEach {
-                $0.isHidden = state.isBlocked || state.isStarting
+                set($0, hidden: state.isBlocked || state.isStarting, fade: fade)
                 $0.backgroundColor = state == .transcribing ? blue : red
             }
+            label.isHidden = text.isEmpty   // or the last word shows beside the spinner of a double-tap
             if label.string as? String != text {
                 if !opening && motion {
                     let fade = CATransition()
@@ -155,30 +161,29 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         startMotion(state, motion: motion)
     }
 
-    /// Listening only: bar heights and the dot's pulse. Call inside a CATransaction to set how quickly they follow.
+    /// Recording only: bar heights, and during a hold the dot's pulse (in hands-free it blinks instead). Call
+    /// inside a CATransaction to set how quickly they follow.
     func apply(level: Float, phase: Double) {
         setBars(barHeights(level: level, phase: phase))
+        guard dot.animation(forKey: "blink") == nil else { return }
         let s = 1 + 0.35 * CGFloat(level.isNaN ? 0 : min(max(level, 0), 1))
         dot.transform = CATransform3DMakeScale(s, s, 1)
     }
 
-    /// Fades the content, then draws the outline back into the notch. `completion` runs when that has finished.
+    /// Fades the content, draws the outline back into the notch, then fades the island out. Under Reduce Motion it
+    /// only fades the island out; the next `reset` closes it. `completion` runs when that has finished.
     func fold(motion: Bool, completion: @escaping () -> Void) {
         isOpen = false
         let from = shape.presentation()?.path ?? shape.path
         let to = closedPath()
-        guard motion else {
-            quietly {
-                content.removeAllAnimations()
-                content.opacity = 0
-                setOutline(to, animation: nil)
-            }
-            return completion()
-        }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { MainActor.assumeIsolated { completion() } }
+        guard motion else {
+            fadeRoot(to: 0, duration: 0.2)
+            return CATransaction.commit()
+        }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = content.presentation()?.opacity ?? content.opacity
         fade.toValue = 0
@@ -186,29 +191,70 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         content.add(fade, forKey: "fade")
         content.opacity = 0
 
+        // Ends at rest: on a screen without a notch the closed outline stays in view until the panel has faded.
         let close = CABasicAnimation(keyPath: "path")
         close.fromValue = from
         close.toValue = to
         close.beginTime = CACurrentMediaTime() + 0.05
-        close.duration = 0.2
+        close.duration = 0.24
         close.fillMode = .backwards
-        close.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        close.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         setOutline(to, animation: close)
+        fadeRoot(to: 0, duration: 0.08, at: close.beginTime + close.duration)
         CATransaction.commit()
+    }
+
+    /// The island fades in and out on its own root layer, in the same render pass as the rest. The panel's alpha
+    /// stays 1: an animated window alpha runs in WindowServer, on another clock, and made the word flicker for a
+    /// moment on screen (never in a screen recording, which changes how WindowServer draws).
+    private func fadeRoot(to opacity: Float, duration: TimeInterval, at begin: CFTimeInterval? = nil) {
+        guard root.opacity != opacity else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = root.presentation()?.opacity ?? root.opacity
+        fade.toValue = opacity
+        fade.duration = duration
+        if let begin {
+            fade.beginTime = begin
+            fade.fillMode = .backwards
+        }
+        quietly {
+            root.opacity = opacity
+            root.add(fade, forKey: "shown")
+        }
     }
 
     func stopMotion() {
         spinner.removeAnimation(forKey: "spin")
         bars.forEach { $0.removeAnimation(forKey: "wave") }
+        dot.removeAnimation(forKey: "blink")
+        for layer in [shape, dot] + bars { layer.removeAnimation(forKey: "remind") }
+    }
+
+    /// Hands-free, after a long quiet (see `QuietReminder`): the black fills red for a moment, and the red dot and
+    /// bars turn white on it. A change of colour, not a movement, so also under Reduce Motion.
+    func remind() {
+        func pulse(_ keyPath: String, from: CGColor, to: CGColor) -> CAKeyframeAnimation {
+            let pulse = CAKeyframeAnimation(keyPath: keyPath)
+            pulse.values = [from, to, to, from]
+            pulse.keyTimes = [0, 0.2, 0.45, 1]
+            pulse.duration = 0.8
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            return pulse
+        }
+        shape.add(pulse("fillColor", from: .black, to: red), forKey: "remind")
+        for layer in [dot] + bars { layer.add(pulse("backgroundColor", from: red, to: .white), forKey: "remind") }
     }
 
     // MARK: - Private
 
     private func closedPath() -> CGPath {
-        // A real notch hides the closed outline: 1 pt inside its sides and bottom.
-        let inset: CGFloat = real ? 1 : 0
-        return islandPath(width: notch.width - 2 * inset, height: notch.height - inset, radius: real ? 8 : 10,
-                          shoulder: 0, centerX: notch.midX, top: notch.maxY)
+        // A real notch hides the closed outline: 1 pt inside its sides and bottom. A screen without a notch has
+        // nothing to hide it, so there the island closes into the top edge of the screen: no height, nothing drawn.
+        guard real else {
+            return islandPath(width: notch.width, height: 0, radius: 0, shoulder: 0, centerX: notch.midX, top: notch.maxY)
+        }
+        return islandPath(width: notch.width - 2, height: notch.height - 1, radius: 8, shoulder: 0,
+                          centerX: notch.midX, top: notch.maxY)
     }
 
     private func openPath() -> CGPath {
@@ -216,15 +262,26 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
                    shoulder: IslandMetrics.shoulder, centerX: notch.midX, top: notch.maxY)
     }
 
+    /// The one spring for everything that moves when the island opens or changes its width: the outline, its clip,
+    /// and the glyph, word and bars. With the same curve from the same moment, the content keeps its distance from
+    /// the outline's edges.
+    private func spring(_ keyPath: String) -> CASpringAnimation {
+        let animation = CASpringAnimation(perceptualDuration: 0.3, bounce: 0.15)
+        animation.keyPath = keyPath
+        animation.duration = animation.settlingDuration
+        return animation
+    }
+
     private func morph(to path: CGPath, spring: Bool) {
         let from = shape.presentation()?.path ?? shape.path
         guard spring, let from else { return quietly { setOutline(path, animation: nil) } }
+        // Already at this outline or on its way to it (the microphone hears while the island opens): a new spring
+        // from where it is now would start from rest, and the island would grow in two pushes.
+        if shape.path == path { return }
 
-        let animation = CASpringAnimation(perceptualDuration: 0.3, bounce: 0.15)
-        animation.keyPath = "path"
+        let animation = self.spring("path")
         animation.fromValue = from
         animation.toValue = path
-        animation.duration = animation.settlingDuration
         quietly { setOutline(path, animation: animation) }
     }
 
@@ -245,25 +302,68 @@ func barHeights(level: Float, phase: Double) -> [CGFloat] {
         let textHeight = ceil(font.ascender - font.descender)
         let barsRight = notch.maxX + wing - m.wingInset
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(!animated)
-        CATransaction.setAnimationDuration(0.35)
-        for glyph in [dot, spinner, warn] { glyph.position = CGPoint(x: glyphX, y: mid) }
-        // Resized at once (an animated size would stretch the text), then moved with the wing.
-        quietly { label.bounds = CGRect(x: 0, y: 0, width: labelWidth + 2, height: textHeight) }
-        label.position = CGPoint(x: glyphX + m.glyph / 2 + m.gap + (labelWidth + 2) / 2, y: mid)
-        for (i, bar) in bars.enumerated() {
-            bar.position = CGPoint(x: barsRight - m.bars + 1.5 + CGFloat(i) * 5.5, y: mid)
+        quietly {
+            for glyph in [dot, spinner, warn] { move(glyph, to: CGPoint(x: glyphX, y: mid), spring: animated) }
+            // Resized at once (an animated size would stretch the text), then moved with the wing. The position is
+            // the left edge, so the word keeps its distance from the glyph while both move.
+            label.bounds = CGRect(x: 0, y: 0, width: labelWidth + 2, height: textHeight)
+            move(label, to: CGPoint(x: glyphX + m.glyph / 2 + m.gap, y: mid), spring: animated)
+            for (i, bar) in bars.enumerated() {
+                move(bar, to: CGPoint(x: barsRight - m.bars + 1.5 + CGFloat(i) * 5.5, y: mid), spring: animated)
+            }
         }
-        CATransaction.commit()
+    }
+
+    /// Moves a glyph, the word or a bar with the outline's spring (see `spring`), from where it shows now.
+    private func move(_ layer: CALayer, to point: CGPoint, spring animated: Bool) {
+        let from = layer.presentation()?.position ?? layer.position
+        layer.position = point
+        guard animated, from != point else { return layer.removeAnimation(forKey: "move") }
+
+        let animation = spring("position")
+        animation.fromValue = from
+        animation.toValue = point
+        layer.add(animation, forKey: "move")
+    }
+
+    /// Shows or hides a glyph or a bar. With `fade`, one that newly shows fades in (the red dot and the bars when
+    /// the microphone hears); what it replaces goes at once.
+    private func set(_ layer: CALayer, hidden: Bool, fade: Bool) {
+        guard layer.isHidden != hidden else { return }
+        layer.isHidden = hidden
+        layer.removeAnimation(forKey: "appear")
+        guard !hidden, fade else { return }
+
+        let appear = CABasicAnimation(keyPath: "opacity")
+        appear.fromValue = 0 as Float
+        appear.toValue = 1 as Float
+        appear.duration = 0.15
+        layer.add(appear, forKey: "appear")
+    }
+
+    /// Hands-free: the red dot fades from 1 to 0.25 and back once a second, evenly, like the light of a video
+    /// recorder (well under 3 flashes a second). It starts once the dot has faded in.
+    private func blink() {
+        quietly { dot.transform = CATransform3DIdentity }
+        let blink = CABasicAnimation(keyPath: "opacity")
+        blink.fromValue = 1 as Float
+        blink.toValue = 0.25 as Float
+        blink.duration = 0.5
+        blink.autoreverses = true
+        blink.repeatCount = .infinity
+        blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        blink.beginTime = CACurrentMediaTime() + (dot.animation(forKey: "appear")?.duration ?? 0)
+        dot.add(blink, forKey: "blink")
     }
 
     private func setBars(_ heights: [CGFloat]) {
         for (bar, h) in zip(bars, heights) { bar.bounds = CGRect(x: 0, y: 0, width: 3, height: h) }
     }
 
-    /// The spinner always turns (slower under Reduce Motion); the transcribing wave runs only with motion.
+    /// The spinner always turns (slower under Reduce Motion); the transcribing wave and the hands-free blink run
+    /// only with motion.
     private func startMotion(_ state: Indicator.State, motion: Bool) {
+        if state == .handsFree, motion { blink() }
         if !spinner.isHidden {
             let spin = CABasicAnimation(keyPath: "transform.rotation.z")
             spin.fromValue = 0
