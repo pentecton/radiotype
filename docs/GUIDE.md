@@ -77,11 +77,14 @@ While it transcribes, it shows a blue spinner. The island folds back after
 the app types the text.
 
 Some microphones take a moment to start. Until the microphone hears, the
-island shows "Starting microphone" with a grey spinner. Speak when the red
-dot shows.
+island shows a grey spinner, and after 1 second also "Starting microphone".
+Speak when the red dot shows.
 
 For a long dictation, double-tap the key and speak without holding it. The
-island shows "Hands-free". Press the key again to stop. To turn this off,
+red dot blinks slowly while the app records hands-free. (With Reduce Motion
+on, the dot does not blink, and the island shows "Hands-free".) After 10
+seconds without speech, the island turns red for a moment, and again every 10
+seconds until you speak. Press the key again to stop. To turn this off,
 clear "Double-Tap for Hands-Free" under Additional Options in the menu.
 
 For chat apps, turn on "Press Return After Typing" under Additional Options
