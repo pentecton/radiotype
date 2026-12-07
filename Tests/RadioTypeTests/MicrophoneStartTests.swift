@@ -13,22 +13,26 @@ final class MicrophoneStartTests: XCTestCase {
         var fails = false
         private var opens = 0, closes = 0
         private var send: (([Float]) -> Void)?
-        private var change: (() -> Void)?
+        private var changes: [() -> Void] = []   // one for each input that opened, the oldest first
 
         var opened: Int { lock.withLock { opens } }
         var closed: Int { lock.withLock { closes } }
 
         /// Hands samples to the last input opened, the way the audio thread does.
         func deliver(_ samples: [Float]) { lock.withLock { send }?(samples) }
-        /// The last input opened says that the device changed.
-        func changeDevice() { lock.withLock { change }?() }
+        /// The last input opened says that the device changed. `input` selects an earlier input, counted from 0.
+        func changeDevice(input: Int? = nil) { lock.withLock { input.map { changes[$0] } ?? changes.last }?() }
 
         func open(samples: @escaping ([Float]) -> Void, deviceChanged: @escaping () -> Void) throws -> AudioInput {
             XCTAssertFalse(Thread.isMainThread, "opened on the main thread")
             Thread.sleep(forTimeInterval: delay)
-            lock.withLock { opens += 1 }
+            // The device keeps the callbacks before the open can fail. A notification can be on its way at that time.
+            lock.withLock {
+                opens += 1
+                send = samples
+                changes.append(deviceChanged)
+            }
             if fails { throw OpenFailed() }
-            lock.withLock { (send, change) = (samples, deviceChanged) }
             return Input(device: self)
         }
 
@@ -164,7 +168,57 @@ final class MicrophoneStartTests: XCTestCase {
         XCTAssertEqual(mic.stop(), [])
     }
 
-    func testADeviceChangeIsReportedOnceOnTheMainThreadAndNotAfterStop() {
+    /// A Bluetooth headset changes its profile immediately after its microphone opens, and the audio engine stops.
+    /// The microphone opens the input again, and the recording continues. The sound from before and after the change
+    /// is one recording. The microphone does not report the device change.
+    func testAChangeOfTheInputOpensItAgainAndKeepsTheRecording() {
+        let device = FakeDevice()
+        let mic = microphone(device)
+        var changes = 0
+        mic.onDeviceChange = { changes += 1 }
+        var live = false
+
+        mic.start { _ in live = true }
+        waitUntil { live }
+        device.deliver([0.1, 0.2])
+        DispatchQueue.global().async { device.changeDevice() }   // AVAudioEngine posts its notification on any thread
+
+        waitUntil { device.opened == 2 && mic.isLive }
+        XCTAssertEqual(device.closed, 1, "the microphone did not close the input that stopped")
+        device.deliver([0.3])
+        XCTAssertEqual(mic.stop(), [0.1, 0.2, 0.3])
+        XCTAssertEqual(changes, 0)
+        waitUntil { device.closed == 2 }
+    }
+
+    /// The microphone does not hear while the input opens again, and it reports that. The island then shows
+    /// `starting`.
+    func testTheMicrophoneIsNotLiveWhileItsInputOpensAgain() {
+        let device = FakeDevice()
+        let mic = microphone(device)
+        var states: [Bool] = []
+        mic.onLiveChange = {
+            XCTAssertTrue(Thread.isMainThread)
+            states.append(mic.isLive)
+        }
+        var live = false
+
+        mic.start { _ in live = true }
+        waitUntil { live }
+        XCTAssertEqual(states, [], "the first start reports through its own callback")
+        device.delay = 0.3
+        device.changeDevice()
+
+        waitUntil { states == [false] }
+        XCTAssertFalse(mic.isLive)
+        waitUntil { states == [false, true] }
+        XCTAssertTrue(mic.isLive)
+        _ = mic.stop()
+    }
+
+    /// The device is gone, and a new input does not open. The microphone reports the change one time, and it is not
+    /// live. The app then ends the dictation and keeps the sound that the microphone heard.
+    func testAChangeIsReportedOnceOnTheMainThreadWhenTheInputDoesNotOpenAgain() {
         let device = FakeDevice()
         let mic = microphone(device)
         var changes = 0
@@ -176,17 +230,93 @@ final class MicrophoneStartTests: XCTestCase {
 
         mic.start { _ in live = true }
         waitUntil { live }
-        DispatchQueue.global().async {   // AVAudioEngine posts its notification on any thread
+        device.deliver([0.1])
+        device.fails = true
+        DispatchQueue.global().async {
             device.changeDevice()
             device.changeDevice()
         }
         waitUntil { changes == 1 }
         settle(0.1)
         XCTAssertEqual(changes, 1)
+        XCTAssertFalse(mic.isLive)
+        XCTAssertEqual(device.closed, 1)
+        XCTAssertEqual(mic.stop(), [0.1], "the microphone lost the sound from before the change")
+    }
 
+    /// One change can arrive as two notifications. The second notification can arrive when the new input is already
+    /// open. It belongs to the input that is gone, so the new input stays open.
+    func testAChangeFromAnInputAlreadyReplacedIsIgnored() {
+        let device = FakeDevice()
+        let mic = microphone(device)
+        var live = false
+
+        mic.start { _ in live = true }
+        waitUntil { live }
+        device.changeDevice()
+        waitUntil { device.opened == 2 && mic.isLive }
+
+        device.changeDevice(input: 0)
+        settle(0.1)
+        XCTAssertEqual(device.opened, 2, "a stale change opened the input again")
+        XCTAssertTrue(mic.isLive)
+        _ = mic.stop()
+    }
+
+    /// The user releases the key while the input opens again. The microphone closes the new input, and it does not
+    /// call a callback.
+    func testAStopWhileTheInputOpensAgainClosesItAndCallsNothing() {
+        let device = FakeDevice()
+        let mic = microphone(device)
+        var changes = 0, live = false
+
+        mic.start { _ in live = true }
+        waitUntil { live }
+        device.deliver([0.1])
+        device.delay = 0.3
+        device.changeDevice()
+        settle(0.05)   // the queue is now inside the second open()
+        mic.onDeviceChange = { changes += 1 }
+        mic.onLiveChange = { changes += 1 }
+        XCTAssertEqual(mic.stop(), [0.1])
+
+        waitUntil { device.closed == 2 }
+        settle(0.1)
+        XCTAssertEqual(device.opened, 2)
+        XCTAssertEqual(changes, 0)
+        XCTAssertFalse(mic.isLive)
+    }
+
+    /// After `stop()`, a change does not belong to a recording.
+    func testAChangeAfterStopDoesNothing() {
+        let device = FakeDevice()
+        let mic = microphone(device)
+        var changes = 0, live = false
+        mic.onDeviceChange = { changes += 1 }
+
+        mic.start { _ in live = true }
+        waitUntil { live }
         _ = mic.stop()
         device.changeDevice()
         settle(0.1)
-        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(changes, 0)
+        XCTAssertEqual(device.opened, 1)
+    }
+
+    /// A start that failed does not have an input to open again.
+    func testAChangeAfterAFailedStartDoesNothing() {
+        let device = FakeDevice()
+        device.fails = true
+        let mic = microphone(device)
+        var results: [Error?] = [], changes = 0
+        mic.onDeviceChange = { changes += 1 }
+
+        mic.start { results.append($0) }
+        waitUntil { !results.isEmpty }
+        device.fails = false
+        device.changeDevice()
+        settle(0.1)
+        XCTAssertEqual(device.opened, 1)
+        XCTAssertEqual(changes, 0)
     }
 }

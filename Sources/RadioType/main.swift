@@ -138,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         trigger.onDoubleTap = { [weak self] in self?.startHandsFree() }
         microphone.onPartReady = { [weak self] in self?.handlePart() }
         microphone.onDeviceChange = { [weak self] in self?.microphoneStopped() }
+        microphone.onLiveChange = { [weak self] in self?.microphoneReopened() }
         microphone.onLevel = { [weak self] level in self?.indicator.setLevel(level) }
 
         setup.onDownload = { [weak self] engine in self?.startDownload(engine) }
@@ -430,9 +431,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The microphone stopped by itself because the input device changed. Before the hold is confirmed there is
-    /// nothing worth keeping, so back to idle: the confirmed hold then opens the microphone again, on the new device.
-    /// (Left armed, the hold would show "listening" while the stopped microphone hears nothing.)
+    /// The input device changed. The microphone now opens the input again, or it opened the input and hears again.
+    /// A Bluetooth headset causes this at the start of each dictation, when it changes to its call profile. The
+    /// recording continues. Until the microphone hears, the island shows `starting`, as it does at the start of a
+    /// recording.
+    private func microphoneReopened() {
+        if phase == .recording { showRecording() }
+    }
+
+    /// The input device changed, and the microphone could not open the input again. The microphone stopped. Before
+    /// the app confirms the hold, the recording does not contain anything that the app must keep, so the app goes
+    /// back to idle. The confirmed hold then opens the microphone again. (If the phase stayed armed, the hold would
+    /// show "listening" while the stopped microphone does not hear.)
     private func microphoneStopped() {
         guard phase == .armed else { return finishRecording() }
         Audio(microphone.stop()).wipe()

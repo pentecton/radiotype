@@ -300,20 +300,29 @@ final class EngineInput: AudioInput {
 /// Captures the default input as 16 kHz mono Float32 into an in-memory buffer, which cuts a long recording into parts.
 /// Called on the main thread. The input opens and closes on a queue of its own: opening a device can take seconds
 /// (3.2 s on the Mac of the first bug report), and the key handling must not wait for it.
+///
+/// The input device can change during a recording. The audio engine then stops, and it cannot start again. A
+/// Bluetooth headset causes this change immediately after its microphone opens. The headset changes from its music
+/// profile to its call profile, and the call profile has a different sample rate. The microphone then opens the
+/// input again, with the format that the device has now. The recording continues in the same buffer. The buffer does
+/// not get the sound from the time between the two inputs.
 final class Microphone {
     typealias Open = (_ samples: @escaping ([Float]) -> Void, _ deviceChanged: @escaping () -> Void) throws
         -> AudioInput
 
     var onLevel: ((Float) -> Void)?          // main thread, smoothed 0...1
     var onPartReady: (() -> Void)?           // main thread; the buffer cut a part off the recording: see takePart()
-    var onDeviceChange: (() -> Void)?        // main thread; the input device changed, so the engine stopped
+    var onDeviceChange: (() -> Void)?        // main thread; the input device changed, and the input did not open again
+    var onLiveChange: (() -> Void)?          // main thread; `isLive` changed while the input opened again
 
     /// Main thread. True from the moment `start` calls back without an error until the next `stop()` or `start`.
+    /// In that time, it is false while the input opens again after a device change.
     private(set) var isLive = false
 
     private let open: Open
     private let queue = DispatchQueue(label: "RadioType.microphone")   // opens and closes the input, in order
     private var input: AudioInput?   // used only on `queue`
+    private var inputNumber = 0      // used only on `queue`; the number of the newest input, counted from 1
 
     private let lock = NSLock()       // guards everything below it, never held across a main-queue call
     private var buffer = SampleBuffer()
@@ -344,15 +353,7 @@ final class Microphone {
             guard isCurrent(gen) else { return }
 
             let began = ProcessInfo.processInfo.systemUptime
-            let samples: ([Float]) -> Void = { [weak self] in self?.handle($0, generation: gen) }
-            let changed = { DispatchQueue.main.async { [weak self] in self?.fireDeviceChange(generation: gen) } }
-            var failure: Error?
-            do {
-                // A stop() from now on queues a close behind this block, and that close finds the input here.
-                input = try self.open(samples, changed)
-            } catch {
-                failure = error
-            }
+            let failure = openInput(generation: gen)
             let now = ProcessInfo.processInfo.systemUptime
             devLog(String(format: "microphone %@ in %.0f ms (%.0f ms waiting for the queue)",
                           failure == nil ? "started" : "failed", (now - began) * 1000, (began - asked) * 1000))
@@ -363,6 +364,51 @@ final class Microphone {
                 done(failure)
             }
         }
+    }
+
+    /// On `queue`. Opens the input of recording `gen`. Returns the error if the input does not open. After this
+    /// call, a stop() queues a close behind the block that called this function. That close finds the input here.
+    private func openInput(generation gen: Int) -> Error? {
+        inputNumber += 1
+        let number = inputNumber
+        let samples: ([Float]) -> Void = { [weak self] in self?.handle($0, generation: gen) }
+        let changed: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.queue.async { self.openAgain(generation: gen, after: number) }
+        }
+        do {
+            input = try open(samples, changed)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    /// On `queue`. Input `number` of recording `gen` says that its device changed, so its engine stopped. A new
+    /// input replaces it. The function does nothing if the recording ended or if that input is already closed. One
+    /// change can arrive as more than one notification.
+    private func openAgain(generation gen: Int, after number: Int) {
+        guard isCurrent(gen), number == inputNumber, let stopped = input else { return }
+
+        DispatchQueue.main.async { [self] in setLive(false, generation: gen) }
+        stopped.close()
+        input = nil
+        let began = ProcessInfo.processInfo.systemUptime
+        let failure = openInput(generation: gen)
+        devLog(String(format: "input changed: microphone %@ in %.0f ms",
+                      failure == nil ? "started again" : "did not start again",
+                      (ProcessInfo.processInfo.systemUptime - began) * 1000))
+
+        DispatchQueue.main.async { [self] in
+            if failure == nil { setLive(true, generation: gen) } else { fireDeviceChange(generation: gen) }
+        }
+    }
+
+    /// Main thread. The function does nothing if recording `gen` ended.
+    private func setLive(_ live: Bool, generation gen: Int) {
+        guard isCurrent(gen) else { return }
+        isLive = live
+        onLiveChange?()
     }
 
     /// Main thread. The oldest part that the buffer cut off and that nobody took yet. `stop()` returns such a part too,
