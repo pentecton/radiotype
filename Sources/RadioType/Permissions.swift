@@ -149,7 +149,7 @@ final class MenuBarDotView: NSView {
 /// macOS 27: the menu's status line names it.
 enum BlockReason: Equatable {
     case loadingModel, noModel, modelFailedCheck, modelLoadFailed, needsMicrophone, needsAccessibility
-    case secureInput, microphoneError, transcriptionFailed, typingFailed, noSpeech, timeLimit
+    case secureInput, noMicrophone, microphoneError, transcriptionFailed, typingFailed, noSpeech, timeLimit
 
     var label: String {
         switch self {
@@ -160,6 +160,7 @@ enum BlockReason: Equatable {
         case .needsMicrophone: return "Allow Microphone"
         case .needsAccessibility: return "Allow in Settings"
         case .secureInput: return "Can’t type here"
+        case .noMicrophone: return "No microphone"
         case .microphoneError: return "Microphone error"
         case .transcriptionFailed: return "Couldn’t transcribe"
         case .typingFailed: return "Couldn’t type"

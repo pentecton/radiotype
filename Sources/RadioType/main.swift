@@ -361,7 +361,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if phase == .recording {   // the hold was confirmed while the microphone opened
                 handsFree = false
                 SoundOutput.restore()
-                indicator.set(.blocked(.microphoneError))
+                let none = error as? MicrophoneError == .noMicrophone
+                indicator.set(.blocked(none ? .noMicrophone : .microphoneError))
             }
             phase = .idle   // when armed, a confirmed hold tries again and reports the error
             return

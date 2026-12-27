@@ -1,4 +1,7 @@
 import AVFoundation
+import CoreAudio
+import IOKit
+import IOKit.audio
 
 /// In-memory sample store of one recording. The app never writes audio to disk.
 /// When a chunk does not fit, the buffer cuts a part off its front at the quietest moment of its last `cutWindow`
@@ -186,7 +189,47 @@ func shouldTranscribe(_ samples: [Float]) -> Bool {
     return samples.count >= 4800 && check.longestRun >= 0.15 && check.held >= 0.15
 }
 
-enum MicrophoneError: Error { case invalidInputFormat }
+enum MicrophoneError: Error { case invalidInputFormat, noMicrophone }
+
+/// False if the default input cannot hear: there is no input device, or it is the Mac's own microphone and the lid
+/// is closed, which disconnects that microphone. A microphone in the headphone jack is a built-in device too, but
+/// its input source is not the internal microphone. `transport` and `dataSource` are the device's
+/// `kAudioDevicePropertyTransportType` and `kAudioDevicePropertyDataSource`, nil if the device does not have them.
+func canHear(device: AudioObjectID?, transport: UInt32?, dataSource: UInt32?, lidClosed: Bool) -> Bool {
+    guard let device, device != kAudioObjectUnknown else { return false }
+    return !(lidClosed && transport == kAudioDeviceTransportTypeBuiltIn
+             && dataSource == UInt32(kIOAudioInputPortSubTypeInternalMicrophone))
+}
+
+/// The CoreAudio and IOKit side of `canHear`. It only reads properties.
+enum DefaultInput {
+    static func canHear() -> Bool {
+        let device = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice)
+        return RadioType.canHear(
+            device: device,
+            transport: device.flatMap { read($0, kAudioDevicePropertyTransportType) },
+            dataSource: device.flatMap { read($0, kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeInput) },
+            lidClosed: lidClosed())
+    }
+
+    /// False on a Mac without a lid: the power management does not have the property there.
+    private static func lidClosed() -> Bool {
+        let power = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard power != 0 else { return false }
+        defer { IOObjectRelease(power) }
+        let state = IORegistryEntryCreateCFProperty(power, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
+        return state?.takeRetainedValue() as? Bool ?? false
+    }
+
+    private static func read(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                             _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : nil
+    }
+}
 
 /// Converts device-format buffers to 16 kHz mono Float32. One instance per recording: the
 /// converter keeps resampler state across calls. Not thread-safe (used from the tap thread only).
@@ -258,6 +301,8 @@ final class EngineInput: AudioInput {
         // 3 s slower, as slow as on the Mac of the first bug report.
         Thread.sleep(forTimeInterval: UserDefaults.standard.double(forKey: "devMicrophoneDelay"))
         #endif
+
+        guard DefaultInput.canHear() else { throw MicrophoneError.noMicrophone }
 
         let engine = AVAudioEngine()   // a fresh engine every time: it opens the input device as it is now
         let input = engine.inputNode

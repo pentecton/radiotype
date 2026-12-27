@@ -44,8 +44,8 @@ final class PermissionsTests: XCTestCase {
         let m = IslandMetrics.self
         let room = (m.panelWidth - 2 * m.shoulder - 200) / 2 - m.wingInset - m.glyph - m.gap - m.notchGap
         let reasons: [BlockReason] = [.loadingModel, .noModel, .modelFailedCheck, .modelLoadFailed, .needsMicrophone,
-                                      .needsAccessibility, .secureInput, .microphoneError, .transcriptionFailed,
-                                      .typingFailed, .noSpeech, .timeLimit]
+                                      .needsAccessibility, .secureInput, .noMicrophone, .microphoneError,
+                                      .transcriptionFailed, .typingFailed, .noSpeech, .timeLimit]
         let states: [Indicator.State] = [.starting, .startingSlowly, .listening, .handsFree, .transcribing] + reasons.map { .blocked($0) }
         for state in states {
             let label = state.label(motion: false)   // the widest: hands-free keeps its word under Reduce Motion
