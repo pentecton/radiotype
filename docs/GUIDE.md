@@ -82,6 +82,9 @@ Some microphones take a moment to start. Until the microphone hears, the
 island shows a grey spinner, and after 1 second also "Starting microphone".
 Speak when the red dot shows.
 
+If no microphone can hear, the island shows "No microphone". This occurs when
+the lid of the MacBook is closed and no other microphone is connected.
+
 For a long dictation, double-tap the key and speak without holding it. The
 red dot blinks slowly while the app records hands-free. (With Reduce Motion
 on, the dot does not blink, and the island shows "Hands-free".) After 10

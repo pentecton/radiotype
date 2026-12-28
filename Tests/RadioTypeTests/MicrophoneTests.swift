@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import XCTest
 @testable import RadioType
 
@@ -130,6 +131,23 @@ final class MicrophoneTests: XCTestCase {
     }
 
     func testPeakClamps() { XCTAssertEqual(peak(of: [0.2, -3, 0.1]), 1) }
+
+    func testAClosedLidTurnsOffTheMacsOwnMicrophoneOnly() {
+        let builtIn = kAudioDeviceTransportTypeBuiltIn, own: UInt32 = 0x696D_6963   // "imic"
+        XCTAssertFalse(canHear(device: 7, transport: builtIn, dataSource: own, lidClosed: true))
+        XCTAssertTrue(canHear(device: 7, transport: builtIn, dataSource: own, lidClosed: false))
+        // A microphone in the headphone jack is a built-in device too, and it hears with the lid closed.
+        XCTAssertTrue(canHear(device: 7, transport: builtIn, dataSource: 0x656D_6963, lidClosed: true))   // "emic"
+        for transport in [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeUSB, nil] {
+            XCTAssertTrue(canHear(device: 7, transport: transport, dataSource: nil, lidClosed: true))
+        }
+    }
+
+    func testNoInputDeviceCannotHear() {
+        for device in [nil, AudioObjectID(kAudioObjectUnknown)] {
+            XCTAssertFalse(canHear(device: device, transport: nil, dataSource: nil, lidClosed: false))
+        }
+    }
 
     func testStopWhenNotRunningReturnsEmpty() {
         XCTAssertEqual(Microphone().stop(), [])
