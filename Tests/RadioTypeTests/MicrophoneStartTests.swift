@@ -10,7 +10,9 @@ final class MicrophoneStartTests: XCTestCase {
     private final class FakeDevice: @unchecked Sendable {
         private let lock = NSLock()
         var delay: TimeInterval = 0
-        var fails = false
+        var fails = false                  // every open fails
+        var failure: Error = OpenFailed()
+        var failsOnce = false              // only the next open fails
         private var opens = 0, closes = 0
         private var send: (([Float]) -> Void)?
         private var changes: [() -> Void] = []   // one for each input that opened, the oldest first
@@ -32,7 +34,10 @@ final class MicrophoneStartTests: XCTestCase {
                 send = samples
                 changes.append(deviceChanged)
             }
-            if fails { throw OpenFailed() }
+            if fails || failsOnce {
+                failsOnce = false
+                throw failure
+            }
             return Input(device: self)
         }
 
@@ -175,7 +180,7 @@ final class MicrophoneStartTests: XCTestCase {
         let device = FakeDevice()
         let mic = microphone(device)
         var changes = 0
-        mic.onDeviceChange = { changes += 1 }
+        mic.onDeviceChange = { _ in changes += 1 }
         var live = false
 
         mic.start { _ in live = true }
@@ -222,8 +227,9 @@ final class MicrophoneStartTests: XCTestCase {
         let device = FakeDevice()
         let mic = microphone(device)
         var changes = 0
-        mic.onDeviceChange = {
+        mic.onDeviceChange = { error in
             XCTAssertTrue(Thread.isMainThread)
+            XCTAssertTrue(error is OpenFailed)
             changes += 1
         }
         var live = false
@@ -276,7 +282,7 @@ final class MicrophoneStartTests: XCTestCase {
         device.delay = 0.3
         device.changeDevice()
         settle(0.05)   // the queue is now inside the second open()
-        mic.onDeviceChange = { changes += 1 }
+        mic.onDeviceChange = { _ in changes += 1 }
         mic.onLiveChange = { changes += 1 }
         XCTAssertEqual(mic.stop(), [0.1])
 
@@ -292,7 +298,7 @@ final class MicrophoneStartTests: XCTestCase {
         let device = FakeDevice()
         let mic = microphone(device)
         var changes = 0, live = false
-        mic.onDeviceChange = { changes += 1 }
+        mic.onDeviceChange = { _ in changes += 1 }
 
         mic.start { _ in live = true }
         waitUntil { live }
@@ -309,14 +315,77 @@ final class MicrophoneStartTests: XCTestCase {
         device.fails = true
         let mic = microphone(device)
         var results: [Error?] = [], changes = 0
-        mic.onDeviceChange = { changes += 1 }
+        mic.onDeviceChange = { _ in changes += 1 }
 
         mic.start { results.append($0) }
         waitUntil { !results.isEmpty }
         device.fails = false
+        let opened = device.opened
         device.changeDevice()
         settle(0.1)
-        XCTAssertEqual(device.opened, 1)
+        XCTAssertEqual(device.opened, opened)
         XCTAssertEqual(changes, 0)
+    }
+
+    /// The device changes its format while the engine starts, so the start fails. The second try opens the input.
+    func testAStartThatFailsOnceTriesAgain() {
+        let device = FakeDevice()
+        device.failsOnce = true
+        let mic = microphone(device)
+        var results: [Error?] = []
+
+        mic.start { results.append($0) }
+        waitUntil { !results.isEmpty }
+        XCTAssertNil(results.first!)
+        XCTAssertTrue(mic.isLive)
+        XCTAssertEqual(device.opened, 2)
+        device.deliver([0.1])
+        XCTAssertEqual(mic.stop(), [0.1])
+    }
+
+    /// The same during a recording: the dictation continues.
+    func testAReopenThatFailsOnceTriesAgain() {
+        let device = FakeDevice()
+        let mic = microphone(device)
+        var changes = 0, live = false
+        mic.onDeviceChange = { _ in changes += 1 }
+
+        mic.start { _ in live = true }
+        waitUntil { live }
+        device.deliver([0.1])
+        device.failsOnce = true
+        device.changeDevice()
+        waitUntil { device.opened == 3 && mic.isLive }
+        device.deliver([0.2])
+        XCTAssertEqual(mic.stop(), [0.1, 0.2])
+        XCTAssertEqual(changes, 0)
+    }
+
+    /// Without a microphone, a second try cannot help.
+    func testAStartWithoutAMicrophoneDoesNotTryAgain() {
+        let device = FakeDevice()
+        device.fails = true
+        device.failure = MicrophoneError.noMicrophone
+        let mic = microphone(device)
+        var results: [Error?] = []
+
+        mic.start { results.append($0) }
+        waitUntil { !results.isEmpty }
+        XCTAssertEqual(results.first! as? MicrophoneError, .noMicrophone)
+        XCTAssertEqual(device.opened, 1)
+    }
+
+    /// The user released the key while the input did not open. The microphone does not try again.
+    func testAStopDuringAFailedOpenDoesNotTryAgain() {
+        let device = FakeDevice()
+        device.delay = 0.3
+        device.fails = true
+        let mic = microphone(device)
+
+        mic.start { _ in XCTFail("called back after stop()") }
+        settle(0.05)   // the queue is now inside open()
+        _ = mic.stop()
+        settle(0.7)
+        XCTAssertEqual(device.opened, 1)
     }
 }

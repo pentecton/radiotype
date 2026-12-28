@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         trigger.onTap = { [weak self] in self?.discardTap() }
         trigger.onDoubleTap = { [weak self] in self?.startHandsFree() }
         microphone.onPartReady = { [weak self] in self?.handlePart() }
-        microphone.onDeviceChange = { [weak self] in self?.microphoneStopped() }
+        microphone.onDeviceChange = { [weak self] error in self?.microphoneStopped(error) }
         microphone.onLiveChange = { [weak self] in self?.microphoneReopened() }
         microphone.onLevel = { [weak self] level in self?.indicator.setLevel(level) }
 
@@ -361,13 +361,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if phase == .recording {   // the hold was confirmed while the microphone opened
                 handsFree = false
                 SoundOutput.restore()
-                let none = error as? MicrophoneError == .noMicrophone
-                indicator.set(.blocked(none ? .noMicrophone : .microphoneError))
+                indicator.set(.blocked(microphoneReason(error)))
             }
             phase = .idle   // when armed, a confirmed hold tries again and reports the error
             return
         }
         if phase == .recording { showRecording() }
+    }
+
+    /// What the island says about a microphone that did not open.
+    private func microphoneReason(_ error: Error) -> BlockReason {
+        error as? MicrophoneError == .noMicrophone ? .noMicrophone : .microphoneError
     }
 
     /// The island of a running recording: `starting` until the microphone hears, with the word "Starting
@@ -443,9 +447,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The input device changed, and the microphone could not open the input again. The microphone stopped. Before
     /// the app confirms the hold, the recording does not contain anything that the app must keep, so the app goes
     /// back to idle. The confirmed hold then opens the microphone again. (If the phase stayed armed, the hold would
-    /// show "listening" while the stopped microphone does not hear.)
-    private func microphoneStopped() {
-        guard phase == .armed else { return finishRecording() }
+    /// show "listening" while the stopped microphone does not hear.) A running dictation ends: the app types what the
+    /// microphone heard, and then the island shows the reason.
+    private func microphoneStopped(_ error: Error) {
+        guard phase == .armed else { return finishRecording(endingWith: microphoneReason(error)) }
         Audio(microphone.stop()).wipe()
         phase = .idle
     }
@@ -481,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Key released, hands-free ended, the input device changed, or the time limit. `endLabel` shows after the
-    /// text is typed.
+    /// text is typed, or at once if there is no text.
     private func finishRecording(endingWith endLabel: BlockReason? = nil) {
         guard phase == .recording else { return }
         handsFree = false
@@ -495,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hasSpeech = shouldTranscribe(audio.samples)
         guard hasSpeech || partNumber > 0 else {   // a short dictation without speech: nothing waits on `work`
             audio.wipe()
-            indicator.set(.hidden)
+            indicator.set(endLabel.map { .blocked($0) } ?? .hidden)
             phase = .idle
             return
         }

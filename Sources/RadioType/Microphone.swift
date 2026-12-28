@@ -357,7 +357,7 @@ final class Microphone {
 
     var onLevel: ((Float) -> Void)?          // main thread, smoothed 0...1
     var onPartReady: (() -> Void)?           // main thread; the buffer cut a part off the recording: see takePart()
-    var onDeviceChange: (() -> Void)?        // main thread; the input device changed, and the input did not open again
+    var onDeviceChange: ((Error) -> Void)?   // main thread; the input device changed, and the input did not open again
     var onLiveChange: (() -> Void)?          // main thread; `isLive` changed while the input opened again
 
     /// Main thread. True from the moment `start` calls back without an error until the next `stop()` or `start`.
@@ -413,7 +413,18 @@ final class Microphone {
 
     /// On `queue`. Opens the input of recording `gen`. Returns the error if the input does not open. After this
     /// call, a stop() queues a close behind the block that called this function. That close finds the input here.
+    ///
+    /// If the device changes its format while the engine starts, the start fails. A Bluetooth headset can cause this.
+    /// A new engine uses the new format, so the function tries one more time. It does not try again if there is no
+    /// microphone or if the recording ended.
     private func openInput(generation gen: Int) -> Error? {
+        guard let failure = openInputOnce(generation: gen) else { return nil }
+        guard failure as? MicrophoneError != .noMicrophone, isCurrent(gen) else { return failure }
+        devLog("the input did not open, second try: \((failure as NSError).domain) \((failure as NSError).code)")
+        return openInputOnce(generation: gen)
+    }
+
+    private func openInputOnce(generation gen: Int) -> Error? {
         inputNumber += 1
         let number = inputNumber
         let samples: ([Float]) -> Void = { [weak self] in self?.handle($0, generation: gen) }
@@ -445,7 +456,7 @@ final class Microphone {
                       (ProcessInfo.processInfo.systemUptime - began) * 1000))
 
         DispatchQueue.main.async { [self] in
-            if failure == nil { setLive(true, generation: gen) } else { fireDeviceChange(generation: gen) }
+            if let failure { fireDeviceChange(failure, generation: gen) } else { setLive(true, generation: gen) }
         }
     }
 
@@ -515,12 +526,12 @@ final class Microphone {
     }
 
     /// Main thread. At most once per recording; ignored if the recording it belongs to has ended.
-    private func fireDeviceChange(generation gen: Int) {
+    private func fireDeviceChange(_ error: Error, generation gen: Int) {
         lock.lock()
         let fire = gen == generation && !deviceChanged
         if fire { deviceChanged = true }
         lock.unlock()
 
-        if fire { onDeviceChange?() }
+        if fire { onDeviceChange?(error) }
     }
 }
